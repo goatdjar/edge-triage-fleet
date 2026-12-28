@@ -1,3 +1,13 @@
+ # Nix flake build outputs and local devenv files
+result
+result-*
+.devenv/
+devenv.local.nix
+
+# direnv local cache and personal overrides
+.direnv/
+.envrc.local
+
 # Local .terraform directories
 .terraform/
 
