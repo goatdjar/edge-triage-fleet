@@ -1,8 +1,0 @@
-repos:
-  - repo: local
-    hooks:
-      - id: block-tf-secrets-and-ids
-        name: Block tfstate, backend.hcl, keys, and M1 IDs
-        entry: bash -c 'exec .git/hooks/pre-commit'
-        language: system
-        pass_filenames: false
