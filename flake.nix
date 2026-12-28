@@ -47,9 +47,9 @@
             echo "Run 'pre-commit install' to enable hooks."
             echo "Run 'nix run .#toolversions' to see all pinned tool versions."
             echo ""
-            echo "WARNING: python3.14-ecdsa-0.19.2 allowed (CVE-2024-23342)."
-            echo "Scope: local dev shell only. Do not use ecdsa for signing."
-            echo "Revisit: drop boto3/checkov from flake.nix to remove this."
+            # echo "WARNING: python3.14-ecdsa-0.19.2 allowed (CVE-2024-23342)."
+            # echo "Scope: local dev shell only. Do not use ecdsa for signing."
+            # echo "Revisit: drop boto3/checkov from flake.nix to remove this."
           '';
         };
 
