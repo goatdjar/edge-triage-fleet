@@ -4,6 +4,10 @@ result-*
 .devenv/
 devenv.local.nix
 
+# Local OpenTofu backend overrides (keep *.example tracked)
+**/backend.hcl
+!**/backend.hcl.example
+
 # direnv local cache and personal overrides
 .direnv/
 .envrc.local
