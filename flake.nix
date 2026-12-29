@@ -26,6 +26,7 @@
           gh
           opentofu
           tflint
+          yaml-language-server
           #checkov
           trivy
           gitleaks
@@ -68,6 +69,7 @@
           echo "gh:      $(gh --version | head -n1)"
           echo "jq:      $(jq --version)"
           echo "yq:      $(yq --version)"
+          echo "yamlls:  $(yaml-language-server --version)"
           # echo "python:  $(python3 --version)"
           # echo "boto3:   $(python3 -c 'import boto3; print(boto3.__version__)')"
           # echo "checkov: $(checkov --version 2>/dev/null | tail -n1)"
