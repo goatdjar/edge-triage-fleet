@@ -1,32 +1,147 @@
-export AWS_REGION="us-east-1"
-export ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
-export ROLE_NAME="edge-triage-fleet-gha-tofu-dev"
-export BUCKET="edge-triage-fleet-tfstate-dev-${AWS_REGION}-${ACCOUNT_ID}"
-export KMS_KEY_ID="87a862d1-5988-4587-b7f1-ecfe16fae601"
+#!/usr/bin/env bash
+set -euo pipefail
 
-# 1. IAM role policies & role
-for p in $(aws iam list-role-policies --role-name "$ROLE_NAME" --query 'PolicyNames[]' --output text); do
-    aws iam delete-role-policy --role-name "$ROLE_NAME" --policy-name "$p"
+for cmd in aws jq; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo "Error: required command '$cmd' not found in PATH." >&2
+        exit 1
+    fi
 done
-for arn in $(aws iam list-attached-role-policies --role-name "$ROLE_NAME" --query 'AttachedPolicies[].PolicyArn' --output text); do
-    aws iam detach-role-policy --role-name "$ROLE_NAME" --policy-arn "$arn"
-done
-aws iam delete-role --role-name "$ROLE_NAME"
 
-# 2. OIDC provider (only if no other roles use it)
-OIDC_ARN="arn:aws:iam::${ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com"
-aws iam delete-open-id-connect-provider --open-id-connect-provider-arn "$OIDC_ARN"
+: "${AWS_REGION:=us-east-1}"
+: "${PROJECT_NAME:=edge-triage-fleet}"
+: "${GITHUB_OWNER:=goatdjar}"
+: "${GITHUB_REPO:=edge-triage-fleet}"
+: "${GITHUB_ENV_NAME:=dev}"
+: "${SYNC_GITHUB:=1}"
 
-# 3. Empty versions + delete markers, then delete bucket
-aws s3api list-object-versions --bucket "$BUCKET" --region "$AWS_REGION" --output json |
-    jq '{Objects: ([.Versions[]?, .DeleteMarkers[]?] | map({Key: .Key, VersionId: .VersionId})), Quiet: true}' |
-    tee /tmp/s3-delete.json >/dev/null
-if [[ "$(jq '.Objects | length' /tmp/s3-delete.json)" -gt 0 ]]; then
-    aws s3api delete-objects --bucket "$BUCKET" --region "$AWS_REGION" --delete file:///tmp/s3-delete.json
+ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+echo "Using region=${AWS_REGION} account=${ACCOUNT_ID}"
+
+: "${STATE_BUCKET_NAME:=${PROJECT_NAME}-tfstate-dev-${AWS_REGION}-${ACCOUNT_ID}}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="${SCRIPT_DIR}/lib"
+
+# shellcheck source=lib/kms-s3.sh
+source "${LIB_DIR}/kms-s3.sh"
+# shellcheck source=lib/iam-oidc.sh
+source "${LIB_DIR}/iam-oidc.sh"
+
+teardown_github_oidc_and_role() {
+    local account_id="$1"
+    local project_name="$2"
+    local bucket_name="$3"
+    local role_name="${project_name}-gha-tofu-${GITHUB_ENV_NAME}"
+    local oidc_arn="arn:aws:iam::${account_id}:oidc-provider/token.actions.githubusercontent.com"
+
+    # Detach managed policies if any
+    for arn in $(aws iam list-attached-role-policies --role-name "$role_name" \
+        --query 'AttachedPolicies[].PolicyArn' --output text 2>/dev/null || true); do
+        aws iam detach-role-policy --role-name "$role_name" --policy-arn "$arn" || true
+    done
+
+    # Delete inline policies
+    for policy_name in $(aws iam list-role-policies --role-name "$role_name" \
+        --query 'PolicyNames[]' --output text 2>/dev/null || true); do
+        aws iam delete-role-policy --role-name "$role_name" --policy-name "$policy_name" || true
+    done
+
+    aws iam delete-role --role-name "$role_name" 2>/dev/null || true
+
+    echo "Note: OIDC provider ${oidc_arn} left intact unless no other roles use it (bucket=${bucket_name})."
+}
+
+teardown_tfstate_bucket() {
+    local region="$1"
+    local project_name="$2"
+    local bucket_name="$3"
+
+    if aws s3api head-bucket --bucket "$bucket_name" --region "$region" 2>/dev/null; then
+        # Remove versioned objects if versioning is enabled
+        aws s3api list-object-versions --bucket "$bucket_name" --region "$region" \
+            --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}' --output json 2>/dev/null |
+            jq -e '.Objects | length > 0' >/dev/null 2>&1 &&
+            aws s3api delete-objects --bucket "$bucket_name" --region "$region" \
+                --delete "$(aws s3api list-object-versions --bucket "$bucket_name" --region "$region" \
+                    --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}' --output json)" >/dev/null || true
+
+        # Remove delete markers
+        aws s3api list-object-versions --bucket "$bucket_name" --region "$region" \
+            --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}' --output json 2>/dev/null |
+            jq -e '.Objects | length > 0' >/dev/null 2>&1 &&
+            aws s3api delete-objects --bucket "$bucket_name" --region "$region" \
+                --delete "$(aws s3api list-object-versions --bucket "$bucket_name" --region "$region" \
+                    --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}' --output json)" >/dev/null || true
+
+        aws s3 rm "s3://${bucket_name}" --recursive --region "$region" 2>/dev/null || true
+        aws s3api delete-bucket --bucket "$bucket_name" --region "$region"
+        echo "Deleted S3 state bucket for project=${project_name} in ${region}."
+    else
+        echo "Bucket ${bucket_name} not found; skipping."
+    fi
+}
+
+cleanup_github_dev_env() {
+    local repo="${GITHUB_OWNER}/${GITHUB_REPO}"
+    local env_name="${GITHUB_ENV_NAME}"
+    local vars=(
+        AWS_TOFU_DEV_ROLE_ARN
+        TFSTATE_BUCKET_NAME
+        TFSTATE_KMS_KEY_ARN
+        OIDC_SUB_PREFIX
+    )
+
+    if [[ "${SYNC_GITHUB}" != "1" ]]; then
+        echo "Skipping GitHub env cleanup (SYNC_GITHUB=${SYNC_GITHUB})."
+        return 0
+    fi
+
+    if ! command -v gh >/dev/null 2>&1; then
+        echo "Skipping GitHub env cleanup: gh not found in PATH."
+        return 0
+    fi
+
+    if ! gh auth status >/dev/null 2>&1; then
+        echo "Skipping GitHub env cleanup: gh is not authenticated."
+        return 0
+    fi
+
+    if ! gh api "repos/${repo}/environments/${env_name}" >/dev/null 2>&1; then
+        echo "GitHub environment '${env_name}' not found on ${repo}; skipping variable cleanup."
+        return 0
+    fi
+
+    echo "Removing M1 variables from GitHub environment '${env_name}' on ${repo}..."
+    for var in "${vars[@]}"; do
+        gh variable delete "$var" -R "$repo" --env "$env_name" 2>/dev/null || true
+    done
+}
+
+# Tear down IAM role / OIDC resources and S3 bucket while intentionally leaving
+# the KMS CMK Enabled to avoid 7-day PendingDeletion friction during iteration.
+teardown_github_oidc_and_role "$ACCOUNT_ID" "$PROJECT_NAME" "$STATE_BUCKET_NAME"
+teardown_tfstate_bucket "$AWS_REGION" "$PROJECT_NAME" "$STATE_BUCKET_NAME"
+
+cleanup_github_dev_env
+
+if [[ "${SYNC_GITHUB}" == "1" ]] && command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+    CLEANUP_STATUS="variables removed via gh CLI (environment preserved)"
+else
+    CLEANUP_STATUS="NOT cleaned (skipped or gh unavailable/unauthenticated)"
 fi
-rm -f /tmp/s3-delete.json
-aws s3api delete-bucket --bucket "$BUCKET" --region "$AWS_REGION"
 
-# 4. KMS alias (if present) + scheduled deletion (min 7 days)
-aws kms delete-alias --alias-name "alias/edge-triage-fleet-tfstate-dev" --region "$AWS_REGION" 2>/dev/null || true
-aws kms schedule-key-deletion --key-id "$KMS_KEY_ID" --pending-window-in-days 7 --region "$AWS_REGION"
+cat <<EOF
+
+Teardown complete (env=${GITHUB_ENV_NAME}, status=${CLEANUP_STATUS}):
+  Removed vars: AWS_TOFU_DEV_ROLE_ARN, TFSTATE_BUCKET_NAME, TFSTATE_KMS_KEY_ARN, OIDC_SUB_PREFIX
+  AWS resources: role=${PROJECT_NAME}-gha-tofu-${GITHUB_ENV_NAME}, bucket=${PROJECT_NAME}-tfstate-${GITHUB_ENV_NAME}-${AWS_REGION}-<account-id>, kms=arn:aws:kms:${AWS_REGION}:<account-id>:key/<key-uuid>
+
+Manual cleanup required (KMS CMK):
+  The KMS key is intentionally left intact (avoids 7-day PendingDeletion lockouts during iteration).
+  If you are completely done with this demo, schedule deletion yourself:
+    aws kms schedule-key-deletion --region ${AWS_REGION} --key-id <key-uuid> --pending-window-in-days 7
+
+Verify GitHub Environment '${GITHUB_ENV_NAME}' is clear:
+  gh variable list -R ${GITHUB_OWNER}/${GITHUB_REPO} --env ${GITHUB_ENV_NAME}
+EOF
