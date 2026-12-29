@@ -46,9 +46,6 @@ jobs:
           role-session-name: edge-triage-fleet-tofu-dev-${{ github.run_id }}
           mask-aws-account-id: true
 
-      - name: Verify assumed identity
-        run: aws sts get-caller-identity
-
       - name: Setup OpenTofu
         uses: opentofu/setup-opentofu@v1
         with:
