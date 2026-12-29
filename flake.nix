@@ -23,6 +23,7 @@
         # Tools the shell exposes, in one place, so `toolversions` and the
         # devShell cannot drift apart.
         tools = with pkgs; [
+          gh
           opentofu
           tflint
           #checkov
@@ -64,6 +65,7 @@
           echo "opa:     $(opa version | head -n1)"
           echo "conftest:$(conftest --version)"
           echo "aws:     $(aws --version 2>&1)"
+          echo "gh:      $(gh --version | head -n1)"
           echo "jq:      $(jq --version)"
           echo "yq:      $(yq --version)"
           # echo "python:  $(python3 --version)"
