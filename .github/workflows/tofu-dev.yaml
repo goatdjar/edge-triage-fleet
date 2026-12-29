@@ -1,0 +1,82 @@
+name: tofu-dev
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "infra/envs/dev/**"
+      - "infra/modules/**"
+      - ".github/workflows/tofu-dev.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/envs/dev/**"
+      - "infra/modules/**"
+      - ".github/workflows/tofu-dev.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: tofu-dev
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  TF_WORKING_DIR: infra/envs/dev
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  tofu:
+    name: OpenTofu (${{ github.event_name == 'push' && 'apply' || 'plan' }})
+    runs-on: ubuntu-latest
+    environment: dev
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_TOFU_DEV_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: edge-triage-fleet-tofu-dev-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Verify assumed identity
+        run: aws sts get-caller-identity
+
+      - name: Setup OpenTofu
+        uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.13.x
+
+      - name: OpenTofu fmt check
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: tofu fmt -check -recursive
+
+      - name: OpenTofu init (S3 + KMS backend)
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          tofu init -input=false \
+            -backend-config="bucket=${{ vars.TFSTATE_BUCKET_NAME }}" \
+            -backend-config="key=edge-triage-fleet/dev/terraform.tfstate" \
+            -backend-config="region=${{ env.AWS_REGION }}" \
+            -backend-config="encrypt=true" \
+            -backend-config="kms_key_id=${{ vars.TFSTATE_KMS_KEY_ARN }}"
+
+      - name: OpenTofu validate
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: tofu validate
+
+      - name: OpenTofu plan
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: tofu plan -input=false -out=tfplan
+
+      - name: OpenTofu apply
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: tofu apply -input=false -auto-approve tfplan
