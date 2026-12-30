@@ -80,6 +80,8 @@ jobs:
         run: tofu validate
 
       - name: Init TFLint plugins
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: tflint --init --config "${{ github.workspace }}/.tflint.hcl"
 
       - name: Run TFLint across infra
