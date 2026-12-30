@@ -1,0 +1,81 @@
+name: tofu-destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type DESTROY to permanently tear down infra/envs/dev'
+        required: true
+        type: string
+      target_address:
+        description: 'Optional single resource/module address (leave blank for full env destroy)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: tofu-destroy-dev
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  TF_WORKING_DIR: infra/envs/dev
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  destroy:
+    name: OpenTofu (destroy)
+    runs-on: ubuntu-latest
+    environment: dev-destroy
+    steps:
+      - name: Guard confirmation phrase
+        env:
+          CONFIRM_INPUT: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM_INPUT" != "DESTROY" ]; then
+            echo "Confirmation failed: expected DESTROY"
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_TOFU_DESTROY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: edge-triage-fleet-tofu-destroy-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Setup OpenTofu
+        uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.13.x
+
+      - name: OpenTofu init (S3 + KMS backend)
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          tofu init -input=false \
+            -backend-config="bucket=${{ vars.TFSTATE_BUCKET_NAME }}" \
+            -backend-config="key=edge-triage-fleet/dev/terraform.tfstate" \
+            -backend-config="region=${{ env.AWS_REGION }}" \
+            -backend-config="encrypt=true" \
+            -backend-config="kms_key_id=${{ vars.TFSTATE_KMS_KEY_ARN }}"
+
+      - name: Plan and apply destroy
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          TARGET_ADDRESS: ${{ inputs.target_address }}
+        run: |
+          TARGET_ARGS=()
+          if [ -n "$TARGET_ADDRESS" ]; then
+            TARGET_ARGS+=("-target=${TARGET_ADDRESS}")
+          fi
+
+          tofu plan -destroy -input=false "${TARGET_ARGS[@]}" -out=destroy.tfplan
+          tofu apply -input=false destroy.tfplan

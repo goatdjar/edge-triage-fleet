@@ -13,6 +13,8 @@ done
 : "${GITHUB_OWNER:=goatdjar}"
 : "${GITHUB_REPO:=edge-triage-fleet}"
 : "${GITHUB_ENV_NAME:=dev}"
+: "${GITHUB_DESTROY_ENV_NAME:=dev-destroy}"
+: "${HUB_KMS_KEY_ARN:=}"
 : "${SYNC_GITHUB:=1}"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
@@ -63,6 +65,36 @@ sync_github_dev_env() {
     gh variable set OIDC_SUB_PREFIX -R "$repo" --env "$env_name" --body "$REPO_PREFIX"
 }
 
+sync_github_destroy_env() {
+    local repo="${GITHUB_OWNER}/${GITHUB_REPO}"
+    local env_name="${GITHUB_DESTROY_ENV_NAME}"
+
+    if [[ "${SYNC_GITHUB}" != "1" ]]; then
+        echo "Skipping GitHub destroy env sync (SYNC_GITHUB=${SYNC_GITHUB})."
+        return 0
+    fi
+
+    if ! command -v gh >/dev/null 2>&1; then
+        echo "Skipping GitHub destroy env sync: gh not found in PATH."
+        return 0
+    fi
+
+    if ! gh auth status >/dev/null 2>&1; then
+        echo "Skipping GitHub destroy env sync: gh is not authenticated."
+        return 0
+    fi
+
+    echo "Ensuring GitHub environment '${env_name}' exists on ${repo}..."
+    gh api --method PUT -H "Accept: application/vnd.github+json" \
+        "repos/${repo}/environments/${env_name}" >/dev/null
+
+    echo "Syncing destroy variables to GitHub environment '${env_name}'..."
+    gh variable set AWS_TOFU_DESTROY_ROLE_ARN -R "$repo" --env "$env_name" --body "$DESTROY_ROLE_ARN"
+    gh variable set TFSTATE_BUCKET_NAME -R "$repo" --env "$env_name" --body "$STATE_BUCKET_NAME"
+    gh variable set TFSTATE_KMS_KEY_ARN -R "$repo" --env "$env_name" --body "$KMS_KEY_ARN"
+    gh variable set OIDC_SUB_PREFIX -R "$repo" --env "$env_name" --body "$REPO_PREFIX"
+}
+
 # Repos created/renamed/transferred after July 15, 2026 use immutable IDs in OIDC sub claims
 if [[ -n "$GITHUB_OWNER_ID" && -n "$GITHUB_REPO_ID" ]]; then
     REPO_PREFIX="repo:${GITHUB_OWNER}@${GITHUB_OWNER_ID}/${GITHUB_REPO}@${GITHUB_REPO_ID}"
@@ -72,29 +104,48 @@ fi
 
 KMS_KEY_ARN=""
 ROLE_ARN=""
+DESTROY_ROLE_ARN=""
 
 ensure_tfstate_kms_and_bucket "$AWS_REGION" "$PROJECT_NAME" "$STATE_BUCKET_NAME"
 ensure_github_oidc_and_role "$ACCOUNT_ID" "$PROJECT_NAME" "$STATE_BUCKET_NAME" "$KMS_KEY_ARN" "$REPO_PREFIX" "$POLICIES_DIR"
+ensure_github_destroy_oidc_role \
+    "$ACCOUNT_ID" \
+    "$PROJECT_NAME" \
+    "$STATE_BUCKET_NAME" \
+    "$KMS_KEY_ARN" \
+    "$HUB_KMS_KEY_ARN" \
+    "$REPO_PREFIX" \
+    "$POLICIES_DIR" \
+    "$AWS_REGION" \
+    "$GITHUB_DESTROY_ENV_NAME"
 
 sync_github_dev_env
+sync_github_destroy_env
 
 if [[ "${SYNC_GITHUB}" == "1" ]] && command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     SYNC_STATUS="automatically synced via gh CLI"
     MANUAL_NOTE=""
 else
     SYNC_STATUS="NOT synced (skipped or gh unavailable/unauthenticated)"
-    MANUAL_NOTE=$'\nAdd these manually to GitHub Environment '\'"${GITHUB_ENV_NAME}"\'':'
+    MANUAL_NOTE=$'\nAdd these manually to GitHub Environments '\'"${GITHUB_ENV_NAME}"\'' and '\'"${GITHUB_DESTROY_ENV_NAME}"\'':'
 fi
 
 cat <<EOF
 
-Bootstrap complete (env=${GITHUB_ENV_NAME}, status=${SYNC_STATUS}):${MANUAL_NOTE}
-  AWS_TOFU_DEV_ROLE_ARN=arn:aws:iam::<account-id>:role/${PROJECT_NAME}-gha-tofu-${GITHUB_ENV_NAME}
-  TFSTATE_BUCKET_NAME=${PROJECT_NAME}-tfstate-${GITHUB_ENV_NAME}-${AWS_REGION}-<account-id>
-  TFSTATE_KMS_KEY_ARN=arn:aws:kms:${AWS_REGION}:<account-id>:key/<key-uuid>
-  OIDC_SUB_PREFIX=repo:${GITHUB_OWNER}@<owner-id>/${GITHUB_REPO}@<repo-id>
+Bootstrap complete (envs=${GITHUB_ENV_NAME},${GITHUB_DESTROY_ENV_NAME}, status=${SYNC_STATUS}):${MANUAL_NOTE}
+  ${GITHUB_ENV_NAME}:
+    AWS_TOFU_DEV_ROLE_ARN=arn:aws:iam::<account-id>:role/${PROJECT_NAME}-gha-tofu-${GITHUB_ENV_NAME}
+    TFSTATE_BUCKET_NAME=${PROJECT_NAME}-tfstate-${GITHUB_ENV_NAME}-${AWS_REGION}-<account-id>
+    TFSTATE_KMS_KEY_ARN=arn:aws:kms:${AWS_REGION}:<account-id>:key/<key-uuid>
+    OIDC_SUB_PREFIX=repo:${GITHUB_OWNER}@<owner-id>/${GITHUB_REPO}@<repo-id>
+  ${GITHUB_DESTROY_ENV_NAME}:
+    AWS_TOFU_DESTROY_ROLE_ARN=arn:aws:iam::<account-id>:role/${PROJECT_NAME}-gha-tofu-destroy
+    TFSTATE_BUCKET_NAME=${PROJECT_NAME}-tfstate-${GITHUB_ENV_NAME}-${AWS_REGION}-<account-id>
+    TFSTATE_KMS_KEY_ARN=arn:aws:kms:${AWS_REGION}:<account-id>:key/<key-uuid>
+    OIDC_SUB_PREFIX=repo:${GITHUB_OWNER}@<owner-id>/${GITHUB_REPO}@<repo-id>
 
-Verify in GitHub Environment '${GITHUB_ENV_NAME}':
+Verify in GitHub Environments '${GITHUB_ENV_NAME}' and '${GITHUB_DESTROY_ENV_NAME}':
   gh variable list -R ${GITHUB_OWNER}/${GITHUB_REPO} --env ${GITHUB_ENV_NAME}
+  gh variable list -R ${GITHUB_OWNER}/${GITHUB_REPO} --env ${GITHUB_DESTROY_ENV_NAME}
 
 EOF
