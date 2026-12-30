@@ -26,6 +26,7 @@
           gh
           opentofu
           tflint
+          yamlfmt
           yaml-language-server
           #checkov
           trivy
@@ -70,6 +71,7 @@
           echo "jq:      $(jq --version)"
           echo "yq:      $(yq --version)"
           echo "yamlls:  $(yaml-language-server --version)"
+          echo "yamlfmt: $(yamlfmt --version 2>&1 | head -n1)"
           # echo "python:  $(python3 --version)"
           # echo "boto3:   $(python3 -c 'import boto3; print(boto3.__version__)')"
           # echo "checkov: $(checkov --version 2>/dev/null | tail -n1)"
