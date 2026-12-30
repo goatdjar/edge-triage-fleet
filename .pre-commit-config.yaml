@@ -10,3 +10,12 @@ repos:
     rev: v8.30.1
     hooks:
       - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: infra-no-hardcoded-aws-ids
+        name: Block hardcoded AWS account IDs and KMS ARNs in infra/
+        entry: scripts/check-infra-secrets.sh infra
+        language: system
+        pass_filenames: false
+        files: ^infra/

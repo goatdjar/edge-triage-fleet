@@ -6,12 +6,14 @@ on:
     paths:
       - "infra/envs/dev/**"
       - "infra/modules/**"
+      - ".tflint.hcl"
       - ".github/workflows/tofu-dev.yml"
   push:
     branches: [main]
     paths:
       - "infra/envs/dev/**"
       - "infra/modules/**"
+      - ".tflint.hcl"
       - ".github/workflows/tofu-dev.yml"
   workflow_dispatch:
 
@@ -51,9 +53,17 @@ jobs:
         with:
           tofu_version: 1.13.x
 
-      - name: OpenTofu fmt check
-        working-directory: ${{ env.TF_WORKING_DIR }}
-        run: tofu fmt -check -recursive
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: latest
+          call_module_type: local
+
+      - name: OpenTofu fmt check (infra)
+        run: tofu -chdir=infra fmt -check -recursive -diff
+
+      - name: Guard against hardcoded AWS IDs and KMS ARNs
+        run: ./scripts/check-infra-secrets.sh infra
 
       - name: OpenTofu init (S3 + KMS backend)
         working-directory: ${{ env.TF_WORKING_DIR }}
@@ -69,11 +79,24 @@ jobs:
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: tofu validate
 
+      - name: Init TFLint plugins
+        run: tflint --init --config "${{ github.workspace }}/.tflint.hcl"
+
+      - name: Run TFLint across infra
+        run: tflint --config "${{ github.workspace }}/.tflint.hcl" --chdir=infra --recursive
+
       - name: OpenTofu plan
         working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          TF_VAR_hub_kms_key_arn: ${{ secrets.HUB_KMS_KEY_ARN }}
+          TF_VAR_edge_node_role_arn: ${{ secrets.EDGE_NODE_ROLE_ARN }}
         run: tofu plan -input=false -out=tfplan
 
       - name: OpenTofu apply
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          TF_VAR_hub_kms_key_arn: ${{ secrets.HUB_KMS_KEY_ARN }}
+          TF_VAR_edge_node_role_arn: ${{ secrets.EDGE_NODE_ROLE_ARN }}
         run: tofu apply -input=false -auto-approve tfplan
