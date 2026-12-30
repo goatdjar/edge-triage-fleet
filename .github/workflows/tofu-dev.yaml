@@ -94,7 +94,6 @@ jobs:
 
       - name: OpenTofu apply
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         working-directory: ${{ env.TF_WORKING_DIR }}
         env:
           TF_VAR_hub_kms_key_arn: ${{ secrets.HUB_KMS_KEY_ARN }}
