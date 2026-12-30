@@ -7,14 +7,14 @@ on:
       - "infra/envs/dev/**"
       - "infra/modules/**"
       - ".tflint.hcl"
-      - ".github/workflows/tofu-dev.yml"
+      - ".github/workflows/tofu-dev.yaml"
   push:
     branches: [main]
     paths:
       - "infra/envs/dev/**"
       - "infra/modules/**"
       - ".tflint.hcl"
-      - ".github/workflows/tofu-dev.yml"
+      - ".github/workflows/tofu-dev.yaml"
   workflow_dispatch:
 
 permissions:
@@ -22,8 +22,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: tofu-dev
-  cancel-in-progress: false
+  group: tofu-dev-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   AWS_REGION: us-east-1
