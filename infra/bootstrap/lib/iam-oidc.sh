@@ -23,9 +23,9 @@ ensure_github_oidc_and_role() {
     local trust_tmp state_tmp
     trust_tmp="$(mktemp)"
     state_tmp="$(mktemp)"
-    trap 'rm -f "$trust_tmp" "$state_tmp"' RETURN
+    trap 'rm -f "${trust_tmp:-}" "${state_tmp:-}"; trap - RETURN' RETURN
 
-    render_trust_policy "${policies_dir}/trust-policy.json" "$trust_tmp" "$oidc_arn" "$repo_prefix"
+    render_trust_policy "${policies_dir}/bootstrap-trust-policy.json" "$trust_tmp" "$oidc_arn" "$repo_prefix"
 
     if aws iam get-role --role-name "$role_name" >/dev/null 2>&1; then
         aws iam update-assume-role-policy \
@@ -38,7 +38,7 @@ ensure_github_oidc_and_role() {
             --tags "Key=Project,Value=${project_name}" "Key=Env,Value=dev" >/dev/null
     fi
 
-    render_state_policy "${policies_dir}/state-policy.json" "$state_tmp" "$bucket_name" "$kms_key_arn"
+    render_state_policy "${policies_dir}/bootstrap-state-policy.json" "$state_tmp" "$bucket_name" "$kms_key_arn"
 
     aws iam put-role-policy \
         --role-name "$role_name" \
