@@ -1,0 +1,68 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StateBucketList",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::<STATE_BUCKET_NAME>"
+    },
+    {
+      "Sid": "StateObjectAndLockfileRW",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::<STATE_BUCKET_NAME>/*"
+    },
+    {
+      "Sid": "StateAndHubKms",
+      "Effect": "Allow",
+      "Action": [
+        "kms:Decrypt",
+        "kms:Encrypt",
+        "kms:GenerateDataKey",
+        "kms:DescribeKey"
+      ],
+      "Resource": [
+        "<STATE_KMS_KEY_ARN>",
+        "<HUB_KMS_KEY_ARN>"
+      ]
+    },
+    {
+      "Sid": "DescribeRegionalHubLogGroups",
+      "Effect": "Allow",
+      "Action": "logs:DescribeLogGroups",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "<AWS_REGION>"
+        }
+      }
+    },
+    {
+      "Sid": "DestroyRegionalHubLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:DeleteLogGroup",
+        "logs:ListTagsForResource",
+        "logs:UntagResource"
+      ],
+      "Resource": "arn:aws:logs:<AWS_REGION>:<ACCOUNT_ID>:log-group:/aws/edge-triage-fleet/<NAME_PREFIX>/<AWS_REGION>/hub*"
+    },
+    {
+      "Sid": "DestroyRegionalHubQueue",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:GetQueueAttributes",
+        "sqs:GetQueueUrl",
+        "sqs:DeleteQueue",
+        "sqs:ListQueueTags",
+        "sqs:UntagQueue"
+      ],
+      "Resource": "arn:aws:sqs:<AWS_REGION>:<ACCOUNT_ID>:<NAME_PREFIX>-<AWS_REGION>-escalations"
+    }
+  ]
+}
