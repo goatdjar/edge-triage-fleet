@@ -4,6 +4,8 @@
 
 > **Documentation note:** All account-specific and environment-specific identifiers in this README are replaced with angle-bracket placeholders (for example `<account-id>` and `<kms-key-uuid>`). Do not commit real AWS account IDs, KMS key ARNs, role ARNs, or bucket names to public documentation.
 
+> **Scope note:** M1–M6 target a **single region** (`<region>`, default `us-east-1`) and one logical edge node (`node-01`) first to prove the full edge-to-hub loop end-to-end. Multi-region expansion is explicitly deferred to **M7**.
+
 ## Milestone Overview
 
 | Milestone | Scope | Status |
@@ -11,6 +13,12 @@
 | **M1** | GitHub Actions OIDC auth, Nix dev shell, `tflint` / `gitleaks` / secret guardrails, bootstrap & teardown scripts, log sanitization | Verified |
 | **M2** | S3 + KMS + native `use_lockfile` remote state backend, `infra/envs/dev/` scaffolding, baseline `apply` | Verified |
 | **M3** | Contract-first `regional-hub` and `edge-node` module stubs, dedicated `dev-destroy` OIDC role, manual `tofu-destroy` workflow | In progress (contracts & destroy workflow wired; AWS resources pending) |
+| **M3a** | Hygiene & guardrails (`backend.hcl.example` key fix, remove stray `call_module_type`, guard script path/globs, `dev-destroy` protection rules, branch cleanup) | Planned |
+| **M3b** | Single-region `regional-hub` AWS resources (KMS CMK/alias, versioned S3 artifact bucket, SQS escalation queue + DLQ, CloudWatch log group), `validation {}` blocks, split plan/apply OIDC roles, `trivy` / `gitleaks` / `tofu test` in CI | Planned |
+| **M4** | Edge-node log simulator (`services/edge-log-sim/`, Python-first → Go migration later) emitting JSON heartbeats to CloudWatch Logs and escalations to SQS | Planned |
+| **M5** | `node-01` running **k3s** (outbound-only egress, no inbound SSH) reconciled by **FluxCD** using pointer-only GitOps manifests | Planned |
+| **M6** | Signed model bundle rollout (CI producer stub first → SageMaker training job later), digest/signature verification before swap, basic alarms & drift detection | Planned |
+| **M7** | Multi-region expansion via `for_each`, per-region state/artifacts/destroy roles, staged regional rollouts | Deferred / Planned |
 
 ---
 
@@ -42,6 +50,9 @@
 │       └── tofu-destroy.yaml      # Manual workflow_dispatch destroy workflow for dev
 ├── .pre-commit-config.yaml        # fmt, validate, tflint, gitleaks, infra-no-hardcoded-aws-ids
 ├── .tflint.hcl                    # Local module + AWS ruleset config (unused declarations enabled)
+├── docs/
+│   └── adr/
+│       └── 0001-k3s-gitops-model-delivery.md  # Target single-region k3s, FluxCD, simulator & delivery ADR
 ├── flake.nix                      # Reproducible Nix dev shell + `toolversions` helper
 ├── scripts/
 │   └── check-infra-secrets.sh     # Blocks hardcoded ARN account IDs, KMS ARNs, and AKIA/ASIA keys
@@ -193,8 +204,62 @@ To avoid granting destructive permissions to the standard `tofu-dev` role, `infr
 - Aligned with `tofu-dev.yaml`: `actions/checkout@v7`, `aws-actions/configure-aws-credentials@v6.3.3`, `opentofu/setup-opentofu@v1` (`1.13.x`), `role-session-name`, `mask-aws-account-id: true`, `cancel-in-progress: false`, and S3 + KMS `-backend-config` flags on `tofu init`.
 - Runs in GitHub Environment `dev-destroy`, assuming `vars.AWS_TOFU_DESTROY_ROLE_ARN`.
 
-### Planned Follow-Ups
+---
 
-- Add environment protection / trust hardening on `dev-destroy` (required reviewers, `main`-only deployment branch restriction, optional `event_name: "workflow_dispatch"` condition).
-- Align `infra/envs/dev/backend.hcl.example` state key (`dev/terraform.tfstate` → `edge-triage-fleet/dev/terraform.tfstate`).
-- Provision real M3 AWS resources (SQS, CloudWatch log groups, S3 artifacts, IAM) in `regional-hub` and `edge-node`, pass `HUB_KMS_KEY_ARN` to `bootstrap.sh`, and add matching `TF_VAR_*` secrets to `dev-destroy` / `tofu-destroy.yaml`.
+## Target Single-Region Architecture (M4–M6)
+
+See [`docs/adr/0001-k3s-gitops-model-delivery.md`](docs/adr/0001-k3s-gitops-model-delivery.md) for full rationale and trade-offs.
+
+```text
+ SageMaker Training Job (CI producer stub first in dev)
+        │
+        ▼  writes versioned model + manifest + checksum/signature
+ regional-hub S3 Artifacts (artifact_prefix, KMS-encrypted, versioned)
+        │  pointer + digest only (NO model weights in Git)
+        ▼
+ GitOps Config (version, S3/OCI URI, SHA-256, signature ref)
+        │
+        ▼  pull-based reconcile (outbound-only)
+ edge-node k3s (single region, node-01 first)
+     ├── FluxCD reconciles desired model version
+     ├── init/syncer pulls bundle from S3, verifies digest & signature
+     └── edge log simulator / triage workload (Python first -> Go later)
+            ├── structured JSON heartbeats + inference logs (heartbeat_interval_seconds)
+            │     └──► CloudWatch Logs (log_group_hint, stream per node_id)
+            └── triage escalations / rollout failures
+                  └──► SQS (queue_name_hint) + DLQ
+```
+
+- **No model weights in Git:** Git stores only immutable pointers (version, URI, SHA-256 digest, signature reference); binaries stay in KMS-encrypted S3 artifacts.
+- **FluxCD over ArgoCD:** Chosen for its lighter memory/CPU footprint on single-node edge k3s clusters and pull-based reconciliation across outbound-only NAT/egress boundaries.
+- **Python-first → Go-later simulator:** Start in Python to validate telemetry and rollout loops quickly, then migrate to Go for a minimal static binary. Keep `flake.nix`'s CVE-2024-23342 exclusion intact (do not re-enable `python3`/`boto3` overrides in the Nix shell; use an isolated venv/container for AWS SDK tests before the Go rewrite).
+
+---
+
+## Planned Follow-Ups
+
+### M3a (Hygiene & guardrails)
+
+- Align `infra/envs/dev/backend.hcl.example` state key (`edge-triage-fleet/dev/terraform.tfstate`).
+- Remove stray `call_module_type` in `tofu-dev.yaml`.
+- Add `scripts/check-infra-secrets.sh` to `paths`.
+- Ignore `*.tfplan` in the secret guard.
+- Add `dev-destroy` protection rules (required reviewers + `main`-only branch).
+- Delete merged `feat/dev-destroy-workflow`.
+
+### M3b (Single-region `regional-hub` & CI gates)
+
+- Provision KMS CMK/alias, versioned S3 artifact bucket, SQS escalation queue + DLQ, and CloudWatch log group.
+- Add `validation {}` blocks.
+- Split read-only plan vs. apply OIDC roles.
+- Pass `HUB_KMS_KEY_ARN` to `bootstrap.sh`.
+- Add `TF_VAR_*` secrets to `tofu-destroy.yaml`.
+- Wire `trivy`, `gitleaks`, and `tofu test` into CI.
+
+### M4–M7 (Edge simulator, k3s + FluxCD, signed rollouts, multi-region)
+
+- Implement `services/edge-log-sim/` (Python first → Go later).
+- Run `node-01` on k3s with FluxCD.
+- Wire CI stub → SageMaker signed bundles.
+- Add alarms/drift checks.
+- Defer `for_each` multi-region expansion to **M7**.
