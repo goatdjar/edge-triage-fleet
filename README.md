@@ -13,7 +13,7 @@
 | **M1** | GitHub Actions OIDC auth, Nix dev shell, `tflint` / `gitleaks` / secret guardrails, bootstrap & teardown scripts, log sanitization | Verified |
 | **M2** | S3 + KMS + native `use_lockfile` remote state backend, `infra/envs/dev/` scaffolding, baseline `apply` | Verified |
 | **M3** | Contract-first `regional-hub` and `edge-node` module stubs, dedicated `dev-destroy` OIDC role, manual `tofu-destroy` workflow | Verified |
-| **M3a** | Hygiene & guardrails (`backend.hcl.example` key fix, remove stray `call_module_type`, guard script path/globs, `dev-destroy` protection rules, branch cleanup) | Partially complete (code hygiene merged; GitHub protection rules unverified) |
+| **M3a** | Hygiene & guardrails (`backend.hcl.example` key fix, remove stray `call_module_type`, guard script path/globs, `dev-destroy` protection rules, branch cleanup) | Complete (code hygiene merged; `dev-destroy` main-only deployment branch configured; required reviewers deferred for solo maintainer) |
 | **M3b** | Single-region `regional-hub` AWS resources (KMS CMK/alias, versioned S3 artifact bucket, SQS escalation queue + DLQ, CloudWatch log group), `validation {}` blocks, split plan/apply OIDC roles, `trivy` / `gitleaks` / `tofu test` in CI | In progress (resources, validation blocks, plan/apply roles, and apply/outputs/destroy verification complete; CI gates pending) |
 | **M4** | Edge-node log simulator (`services/edge-log-sim/`, Python-first → Go migration later) emitting JSON heartbeats to CloudWatch Logs and escalations to SQS | Planned |
 | **M5** | `node-01` running **k3s** (outbound-only egress, no inbound SSH) reconciled by **FluxCD** using pointer-only GitOps manifests | Planned |
@@ -267,10 +267,11 @@ Implemented:
 - Added `scripts/check-infra-secrets.sh` to workflow `paths`.
 - Ignored `*.tfplan` in the secret guard.
 - Deleted the merged `feat/dev-destroy-workflow` branch.
+- Configured `dev-destroy` deployment branch policy for `main` only.
 
-Remaining:
+Deferred:
 
-- Confirm/configure `dev-destroy` protection rules (required reviewers + `main`-only branch).
+- Required reviewers for `dev-destroy` until a second maintainer is available.
 
 ### M3b (Single-region `regional-hub` & CI gates)
 
@@ -278,9 +279,9 @@ Implemented:
 
 - Bootstrap-managed hub KMS CMK/alias with CloudWatch Logs and SQS key-policy grants.
 - Versioned S3 artifact bucket, SQS escalation queue + DLQ, and CloudWatch log group.
-- Add `validation {}` blocks.
+- Added `validation {}` blocks.
 - Split read-only plan vs. apply OIDC roles with scoped hub permissions, legacy dev-role cleanup, and destroy-role updates.
-- Add optional `TF_VAR_*` handling to `tofu-destroy.yaml`.
+- Added optional `TF_VAR_*` handling to `tofu-destroy.yaml`.
 - Verified single-region dev apply, outputs, and destroy loop (#18); bootstrap-managed KMS key and state bucket survive destroy.
 
 Remaining:
