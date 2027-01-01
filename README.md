@@ -48,6 +48,7 @@
 │   └── workflows/
 │       ├── tofu-dev.yaml          # OIDC plan (PR) and apply (push to main) for dev
 │       └── tofu-destroy.yaml      # Manual workflow_dispatch destroy workflow for dev
+│       └── gitleaks.yaml          # Secret scan on PRs and pushes to main
 ├── .pre-commit-config.yaml        # fmt, validate, tflint, gitleaks, infra-no-hardcoded-aws-ids
 ├── .tflint.hcl                    # Local module + AWS ruleset config (unused declarations enabled)
 ├── flake.nix                      # Reproducible Nix dev shell + `toolversions` helper
@@ -286,7 +287,7 @@ Implemented:
 
 Remaining:
 
-- Wire `trivy`, `gitleaks`, and `tofu test` into CI.
+- Wire `trivy` and `tofu test` into CI.
 
 ### M4–M7 (Edge simulator, k3s + FluxCD, signed rollouts, multi-region)
 
