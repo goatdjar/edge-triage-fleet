@@ -12,9 +12,9 @@
 | :--- | :--- | :--- |
 | **M1** | GitHub Actions OIDC auth, Nix dev shell, `tflint` / `gitleaks` / secret guardrails, bootstrap & teardown scripts, log sanitization | Verified |
 | **M2** | S3 + KMS + native `use_lockfile` remote state backend, `infra/envs/dev/` scaffolding, baseline `apply` | Verified |
-| **M3** | Contract-first `regional-hub` and `edge-node` module stubs, dedicated `dev-destroy` OIDC role, manual `tofu-destroy` workflow | In progress (contracts, destroy workflow, regional-hub resources, and plan/apply roles wired; apply/destroy verification pending) |
+| **M3** | Contract-first `regional-hub` and `edge-node` module stubs, dedicated `dev-destroy` OIDC role, manual `tofu-destroy` workflow | Verified |
 | **M3a** | Hygiene & guardrails (`backend.hcl.example` key fix, remove stray `call_module_type`, guard script path/globs, `dev-destroy` protection rules, branch cleanup) | Planned |
-| **M3b** | Single-region `regional-hub` AWS resources (KMS CMK/alias, versioned S3 artifact bucket, SQS escalation queue + DLQ, CloudWatch log group), `validation {}` blocks, split plan/apply OIDC roles, `trivy` / `gitleaks` / `tofu test` in CI | In progress (resources, validation blocks, and plan/apply roles implemented; apply/destroy verification and CI gates pending) |
+| **M3b** | Single-region `regional-hub` AWS resources (KMS CMK/alias, versioned S3 artifact bucket, SQS escalation queue + DLQ, CloudWatch log group), `validation {}` blocks, split plan/apply OIDC roles, `trivy` / `gitleaks` / `tofu test` in CI | In progress (resources, validation blocks, plan/apply roles, and apply/outputs/destroy verification complete; CI gates pending) |
 | **M4** | Edge-node log simulator (`services/edge-log-sim/`, Python-first → Go migration later) emitting JSON heartbeats to CloudWatch Logs and escalations to SQS | Planned |
 | **M5** | `node-01` running **k3s** (outbound-only egress, no inbound SSH) reconciled by **FluxCD** using pointer-only GitOps manifests | Planned |
 | **M6** | Signed model bundle rollout (CI producer stub first → SageMaker training job later), digest/signature verification before swap, basic alarms & drift detection | Planned |
@@ -263,12 +263,12 @@ Implemented:
 - Versioned S3 artifact bucket, SQS escalation queue + DLQ, and CloudWatch log group.
 - Add `validation {}` blocks.
 - Split read-only plan vs. apply OIDC roles with scoped hub permissions, legacy dev-role cleanup, and destroy-role updates.
+- Add optional `TF_VAR_*` handling to `tofu-destroy.yaml`.
+- Verified single-region dev apply, outputs, and destroy loop (#18); bootstrap-managed KMS key and state bucket survive destroy.
 
 Remaining:
 
-- Add `TF_VAR_*` secrets to `tofu-destroy.yaml`.
 - Wire `trivy`, `gitleaks`, and `tofu test` into CI.
-- Run the #18 apply/outputs/destroy verification pass.
 
 ### M4–M7 (Edge simulator, k3s + FluxCD, signed rollouts, multi-region)
 
