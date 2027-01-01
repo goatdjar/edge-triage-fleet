@@ -231,7 +231,7 @@ To avoid granting destructive permissions to the plan/apply roles, `infra/bootst
 
 ## Target Single-Region Architecture (M4–M6)
 
-The full design rationale and trade-offs are tracked in the M4–M6 issues; the ADR is planned for `docs/adr/0001-k3s-gitops-model-delivery.md`.
+The design rationale and trade-offs are documented in [ADR 0001](docs/adr/0001-k3s-gitops-model-delivery.md).
 
 ```text
  SageMaker Training Job (CI producer stub first in dev)
@@ -293,7 +293,7 @@ Implemented:
 ### M4–M7 (Edge simulator, k3s + FluxCD, signed rollouts, multi-region)
 
 - Implement `services/edge-log-sim/` (Python first → Go later).
-- Run `node-01` on k3s with FluxCD.
+- Run `node-01` on k3s with FluxCD using a least-privilege edge identity and read-only Git/S3 access (see #<issue>).
 - Wire CI stub → SageMaker signed bundles.
 - Add alarms/drift checks.
 - Defer `for_each` multi-region expansion to **M7**.
