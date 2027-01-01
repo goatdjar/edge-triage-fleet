@@ -57,6 +57,18 @@ jobs:
         with:
           tofu_version: 1.13.x
 
+      - name: Export optional Terraform variables
+        env:
+          HUB_KMS_KEY_ARN_VALUE: ${{ secrets.HUB_KMS_KEY_ARN }}
+          EDGE_NODE_ROLE_ARN_VALUE: ${{ secrets.EDGE_NODE_ROLE_ARN }}
+        run: |
+          if [ -n "$HUB_KMS_KEY_ARN_VALUE" ]; then
+            echo "TF_VAR_hub_kms_key_arn=$HUB_KMS_KEY_ARN_VALUE" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$EDGE_NODE_ROLE_ARN_VALUE" ]; then
+            echo "TF_VAR_edge_node_role_arn=$EDGE_NODE_ROLE_ARN_VALUE" >> "$GITHUB_ENV"
+          fi
+
       - name: OpenTofu init (S3 + KMS backend)
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
