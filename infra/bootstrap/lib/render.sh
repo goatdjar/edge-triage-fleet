@@ -151,7 +151,7 @@ render_destroy_policy() {
         --arg artifact_bucket_arn "arn:aws:s3:::${name_prefix}-artifacts-*" \
         --arg artifact_object_arn "arn:aws:s3:::${name_prefix}-artifacts-*/*" \
         --arg log_group_arn "arn:aws:logs:${region}:${account_id}:log-group:/aws/edge-triage-fleet/${name_prefix}/${region}/hub*" \
-        --arg queue_arn "arn:aws:sqs:${region}:${account_id}:${name_prefix}-${region}-escalations" \
+        --arg queue_arn "arn:aws:sqs:${region}:${account_id}:${name_prefix}-${region}-escalations*" \
         '
       (.Statement[] | select(.Sid == "StateBucketList")).Resource = $bucket_arn
       | (.Statement[] | select(.Sid == "StateObjectAndLockfileRW")).Resource = $object_arn
