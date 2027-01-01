@@ -53,11 +53,34 @@
       "Resource": "arn:aws:logs:<AWS_REGION>:<ACCOUNT_ID>:log-group:/aws/edge-triage-fleet/<NAME_PREFIX>/<AWS_REGION>/hub*"
     },
     {
+      "Sid": "DestroyArtifactBucket",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:GetBucket*",
+        "s3:GetEncryptionConfiguration",
+        "s3:PutBucket*",
+        "s3:PutEncryptionConfiguration",
+        "s3:DeleteBucket"
+      ],
+      "Resource": ""
+    },
+    {
+      "Sid": "DestroyArtifactObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion"
+      ],
+      "Resource": ""
+    },
+    {
       "Sid": "DestroyRegionalHubQueue",
       "Effect": "Allow",
       "Action": [
         "sqs:GetQueueAttributes",
         "sqs:GetQueueUrl",
+        "sqs:SetQueueAttributes",
         "sqs:DeleteQueue",
         "sqs:ListQueueTags",
         "sqs:UntagQueue"

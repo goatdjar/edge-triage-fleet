@@ -42,12 +42,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Configure AWS credentials via OIDC
+      - name: Configure AWS credentials via OIDC (plan role)
+        if: github.event_name != 'push'
         uses: aws-actions/configure-aws-credentials@v6.3.3
         with:
-          role-to-assume: ${{ vars.AWS_TOFU_DEV_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_TOFU_PLAN_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-          role-session-name: edge-triage-fleet-tofu-dev-${{ github.run_id }}
+          role-session-name: edge-triage-fleet-tofu-plan-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Configure AWS credentials via OIDC (apply role)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_TOFU_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: edge-triage-fleet-tofu-apply-${{ github.run_id }}
           mask-aws-account-id: true
 
       - name: Setup OpenTofu
@@ -65,6 +75,18 @@ jobs:
 
       - name: Guard against hardcoded AWS IDs and KMS ARNs
         run: ./scripts/check-infra-secrets.sh infra
+
+      - name: Export optional Terraform variables
+        env:
+          HUB_KMS_KEY_ARN_VALUE: ${{ secrets.HUB_KMS_KEY_ARN }}
+          EDGE_NODE_ROLE_ARN_VALUE: ${{ secrets.EDGE_NODE_ROLE_ARN }}
+        run: |
+          if [ -n "$HUB_KMS_KEY_ARN_VALUE" ]; then
+            echo "TF_VAR_hub_kms_key_arn=$HUB_KMS_KEY_ARN_VALUE" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$EDGE_NODE_ROLE_ARN_VALUE" ]; then
+            echo "TF_VAR_edge_node_role_arn=$EDGE_NODE_ROLE_ARN_VALUE" >> "$GITHUB_ENV"
+          fi
 
       - name: OpenTofu init (S3 + KMS backend)
         working-directory: ${{ env.TF_WORKING_DIR }}
@@ -90,15 +112,9 @@ jobs:
 
       - name: OpenTofu plan
         working-directory: ${{ env.TF_WORKING_DIR }}
-        env:
-          TF_VAR_hub_kms_key_arn: ${{ secrets.HUB_KMS_KEY_ARN }}
-          TF_VAR_edge_node_role_arn: ${{ secrets.EDGE_NODE_ROLE_ARN }}
         run: tofu plan -input=false -out=tfplan
 
       - name: OpenTofu apply
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         working-directory: ${{ env.TF_WORKING_DIR }}
-        env:
-          TF_VAR_hub_kms_key_arn: ${{ secrets.HUB_KMS_KEY_ARN }}
-          TF_VAR_edge_node_role_arn: ${{ secrets.EDGE_NODE_ROLE_ARN }}
         run: tofu apply -input=false -auto-approve tfplan

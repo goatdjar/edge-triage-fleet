@@ -49,3 +49,53 @@ ensure_tfstate_kms_and_bucket() {
         --public-access-block-configuration \
         BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 }
+
+ensure_regional_hub_kms_key() {
+    local region="$1"
+    local project_name="$2"
+    local env_name="$3"
+    local account_id="$4"
+    local policies_dir="$5"
+    local provided_key_arn="$6"
+
+    if [[ -n "$provided_key_arn" ]]; then
+        HUB_KMS_KEY_ARN="$provided_key_arn"
+        echo "Using provided regional hub KMS key: ${HUB_KMS_KEY_ARN}"
+        return 0
+    fi
+
+    local name_prefix="${project_name}-${env_name}"
+    local kms_alias="alias/${name_prefix}-hub"
+    local kms_key_id
+    kms_key_id="$(aws kms list-aliases --region "$region" \
+        --query "Aliases[?AliasName=='${kms_alias}'].TargetKeyId | [0]" --output text)"
+
+    if [[ -z "$kms_key_id" || "$kms_key_id" == "None" ]]; then
+        kms_key_id="$(aws kms create-key --region "$region" \
+            --description "KMS key for ${name_prefix} regional hub" \
+            --tags "TagKey=Project,TagValue=${project_name}" "TagKey=Env,TagValue=${env_name}" \
+            --query "KeyMetadata.KeyId" --output text)"
+        aws kms enable-key-rotation --region "$region" --key-id "$kms_key_id"
+        aws kms create-alias --region "$region" --alias-name "$kms_alias" --target-key-id "$kms_key_id"
+    fi
+
+    HUB_KMS_KEY_ARN="$(aws kms describe-key --region "$region" --key-id "$kms_key_id" \
+        --query "KeyMetadata.Arn" --output text)"
+
+    local policy_tmp
+    policy_tmp="$(mktemp)"
+    trap 'rm -f "${policy_tmp:-}"; trap - RETURN' RETURN
+
+    render_hub_kms_key_policy \
+        "${policies_dir}/hub-kms-key-policy.json" \
+        "$policy_tmp" \
+        "$account_id" \
+        "$region" \
+        "/aws/edge-triage-fleet/${name_prefix}/${region}/hub"
+
+    aws kms put-key-policy \
+        --region "$region" \
+        --key-id "$kms_key_id" \
+        --policy-name default \
+        --policy "file://${policy_tmp}"
+}

@@ -1,0 +1,80 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StateBucketList",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": ""
+    },
+    {
+      "Sid": "StateRead",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": ""
+    },
+    {
+      "Sid": "StateLockfileRW",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": ""
+    },
+    {
+      "Sid": "StateKMS",
+      "Effect": "Allow",
+      "Action": [
+        "kms:Decrypt",
+        "kms:Encrypt",
+        "kms:GenerateDataKey",
+        "kms:DescribeKey"
+      ],
+      "Resource": ""
+    },
+    {
+      "Sid": "HubKMSDescribe",
+      "Effect": "Allow",
+      "Action": "kms:DescribeKey",
+      "Resource": ""
+    },
+    {
+      "Sid": "ArtifactBucketRead",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:GetBucket*",
+        "s3:GetEncryptionConfiguration"
+      ],
+      "Resource": ""
+    },
+    {
+      "Sid": "EscalationQueueRead",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:GetQueueAttributes",
+        "sqs:GetQueueUrl",
+        "sqs:ListQueueTags"
+      ],
+      "Resource": ""
+    },
+    {
+      "Sid": "HubLogsRead",
+      "Effect": "Allow",
+      "Action": "logs:DescribeLogGroups",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": ""
+        }
+      }
+    },
+    {
+      "Sid": "HubLogGroupRead",
+      "Effect": "Allow",
+      "Action": "logs:ListTagsForResource",
+      "Resource": ""
+    }
+  ]
+}

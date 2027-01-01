@@ -29,34 +29,20 @@ source "${LIB_DIR}/kms-s3.sh"
 # shellcheck source=lib/iam-oidc.sh
 source "${LIB_DIR}/iam-oidc.sh"
 
-delete_iam_role_if_exists() {
-    local role_name="$1"
-
-    # Detach managed policies if any
-    for arn in $(aws iam list-attached-role-policies --role-name "$role_name" \
-        --query 'AttachedPolicies[].PolicyArn' --output text 2>/dev/null || true); do
-        aws iam detach-role-policy --role-name "$role_name" --policy-arn "$arn" || true
-    done
-
-    # Delete inline policies
-    for policy_name in $(aws iam list-role-policies --role-name "$role_name" \
-        --query 'PolicyNames[]' --output text 2>/dev/null || true); do
-        aws iam delete-role-policy --role-name "$role_name" --policy-name "$policy_name" || true
-    done
-
-    aws iam delete-role --role-name "$role_name" 2>/dev/null || true
-}
-
 teardown_github_oidc_and_role() {
     local account_id="$1"
     local project_name="$2"
     local bucket_name="$3"
-    local dev_role_name="${project_name}-gha-tofu-${GITHUB_ENV_NAME}"
+    local plan_role_name="${project_name}-gha-tofu-plan"
+    local apply_role_name="${project_name}-gha-tofu-apply"
     local destroy_role_name="${project_name}-gha-tofu-destroy"
+    local legacy_dev_role_name="${project_name}-gha-tofu-${GITHUB_ENV_NAME}"
     local oidc_arn="arn:aws:iam::${account_id}:oidc-provider/token.actions.githubusercontent.com"
 
-    delete_iam_role_if_exists "$dev_role_name"
+    delete_iam_role_if_exists "$plan_role_name"
+    delete_iam_role_if_exists "$apply_role_name"
     delete_iam_role_if_exists "$destroy_role_name"
+    delete_iam_role_if_exists "$legacy_dev_role_name"
 
     echo "Note: OIDC provider ${oidc_arn} left intact unless no other roles use it (bucket=${bucket_name})."
 }
@@ -95,10 +81,15 @@ cleanup_github_dev_env() {
     local repo="${GITHUB_OWNER}/${GITHUB_REPO}"
     local env_name="${GITHUB_ENV_NAME}"
     local vars=(
+        AWS_TOFU_PLAN_ROLE_ARN
+        AWS_TOFU_APPLY_ROLE_ARN
         AWS_TOFU_DEV_ROLE_ARN
         TFSTATE_BUCKET_NAME
         TFSTATE_KMS_KEY_ARN
         OIDC_SUB_PREFIX
+    )
+    local secrets=(
+        HUB_KMS_KEY_ARN
     )
 
     if [[ "${SYNC_GITHUB}" != "1" ]]; then
@@ -121,9 +112,12 @@ cleanup_github_dev_env() {
         return 0
     fi
 
-    echo "Removing M1 variables from GitHub environment '${env_name}' on ${repo}..."
+    echo "Removing dev variables/secrets from GitHub environment '${env_name}' on ${repo}..."
     for var in "${vars[@]}"; do
         gh variable delete "$var" -R "$repo" --env "$env_name" 2>/dev/null || true
+    done
+    for secret in "${secrets[@]}"; do
+        gh secret delete "$secret" -R "$repo" --env "$env_name" 2>/dev/null || true
     done
 }
 
@@ -135,6 +129,9 @@ cleanup_github_destroy_env() {
         TFSTATE_BUCKET_NAME
         TFSTATE_KMS_KEY_ARN
         OIDC_SUB_PREFIX
+    )
+    local secrets=(
+        HUB_KMS_KEY_ARN
     )
 
     if [[ "${SYNC_GITHUB}" != "1" ]]; then
@@ -157,14 +154,18 @@ cleanup_github_destroy_env() {
         return 0
     fi
 
-    echo "Removing destroy variables from GitHub environment '${env_name}' on ${repo}..."
+    echo "Removing destroy variables/secrets from GitHub environment '${env_name}' on ${repo}..."
     for var in "${vars[@]}"; do
         gh variable delete "$var" -R "$repo" --env "$env_name" 2>/dev/null || true
+    done
+    for secret in "${secrets[@]}"; do
+        gh secret delete "$secret" -R "$repo" --env "$env_name" 2>/dev/null || true
     done
 }
 
 # Tear down IAM role / OIDC resources and S3 bucket while intentionally leaving
-# the KMS CMK Enabled to avoid 7-day PendingDeletion friction during iteration.
+# the state and regional-hub KMS CMKs Enabled to avoid 7-day PendingDeletion
+# friction during iteration.
 teardown_github_oidc_and_role "$ACCOUNT_ID" "$PROJECT_NAME" "$STATE_BUCKET_NAME"
 teardown_tfstate_bucket "$AWS_REGION" "$PROJECT_NAME" "$STATE_BUCKET_NAME"
 
@@ -180,16 +181,19 @@ fi
 cat <<EOF
 
 Teardown complete (envs=${GITHUB_ENV_NAME},${GITHUB_DESTROY_ENV_NAME}, status=${CLEANUP_STATUS}):
-  Removed ${GITHUB_ENV_NAME} vars: AWS_TOFU_DEV_ROLE_ARN, TFSTATE_BUCKET_NAME, TFSTATE_KMS_KEY_ARN, OIDC_SUB_PREFIX
+  Removed ${GITHUB_ENV_NAME} vars: AWS_TOFU_PLAN_ROLE_ARN, AWS_TOFU_APPLY_ROLE_ARN, AWS_TOFU_DEV_ROLE_ARN, TFSTATE_BUCKET_NAME, TFSTATE_KMS_KEY_ARN, OIDC_SUB_PREFIX
   Removed ${GITHUB_DESTROY_ENV_NAME} vars: AWS_TOFU_DESTROY_ROLE_ARN, TFSTATE_BUCKET_NAME, TFSTATE_KMS_KEY_ARN, OIDC_SUB_PREFIX
-  AWS resources: roles=${PROJECT_NAME}-gha-tofu-${GITHUB_ENV_NAME},${PROJECT_NAME}-gha-tofu-destroy, bucket=${PROJECT_NAME}-tfstate-${GITHUB_ENV_NAME}-${AWS_REGION}-<account-id>, kms=arn:aws:kms:${AWS_REGION}:<account-id>:key/<key-uuid>
+  Removed ${GITHUB_ENV_NAME}/${GITHUB_DESTROY_ENV_NAME} secret: HUB_KMS_KEY_ARN
+  AWS resources: roles=${PROJECT_NAME}-gha-tofu-plan,${PROJECT_NAME}-gha-tofu-apply,${PROJECT_NAME}-gha-tofu-destroy,${PROJECT_NAME}-gha-tofu-${GITHUB_ENV_NAME} (legacy), bucket=${PROJECT_NAME}-tfstate-${GITHUB_ENV_NAME}-${AWS_REGION}-<account-id>, kms=arn:aws:kms:${AWS_REGION}:<account-id>:key/<key-uuid>
 
-Manual cleanup required (KMS CMK):
-  The KMS key is intentionally left intact (avoids 7-day PendingDeletion lockouts during iteration).
+Manual cleanup required (KMS CMKs):
+  The state and regional-hub KMS keys are intentionally left intact (avoids 7-day PendingDeletion lockouts during iteration).
   If you are completely done with this demo, schedule deletion yourself:
     aws kms schedule-key-deletion --region ${AWS_REGION} --key-id <key-uuid> --pending-window-in-days 7
 
 Verify GitHub Environments '${GITHUB_ENV_NAME}' and '${GITHUB_DESTROY_ENV_NAME}' are clear:
   gh variable list -R ${GITHUB_OWNER}/${GITHUB_REPO} --env ${GITHUB_ENV_NAME}
   gh variable list -R ${GITHUB_OWNER}/${GITHUB_REPO} --env ${GITHUB_DESTROY_ENV_NAME}
+  gh secret list -R ${GITHUB_OWNER}/${GITHUB_REPO} --env ${GITHUB_ENV_NAME}
+  gh secret list -R ${GITHUB_OWNER}/${GITHUB_REPO} --env ${GITHUB_DESTROY_ENV_NAME}
 EOF
