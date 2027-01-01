@@ -31,7 +31,7 @@ variable "region" {
 
 variable "kms_key_arn" {
   type        = string
-  description = "KMS key ARN used for encrypting hub queues, artifacts, and audit logs."
+  description = "ARN of the bootstrap-managed KMS key used for hub S3, SQS, and CloudWatch log encryption."
 
   validation {
     condition     = can(regex("^arn:aws(-[a-z]+)?:kms:([a-z0-9-]+|<region>):([0-9]{12}|<account-id>):key/([0-9a-fA-F-]{36}|<kms-key-id>)$", var.kms_key_arn))
