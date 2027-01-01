@@ -13,7 +13,7 @@
 | **M1** | GitHub Actions OIDC auth, Nix dev shell, `tflint` / `gitleaks` / secret guardrails, bootstrap & teardown scripts, log sanitization | Verified |
 | **M2** | S3 + KMS + native `use_lockfile` remote state backend, `infra/envs/dev/` scaffolding, baseline `apply` | Verified |
 | **M3** | Contract-first `regional-hub` and `edge-node` module stubs, dedicated `dev-destroy` OIDC role, manual `tofu-destroy` workflow | Verified |
-| **M3a** | Hygiene & guardrails (`backend.hcl.example` key fix, remove stray `call_module_type`, guard script path/globs, `dev-destroy` protection rules, branch cleanup) | Planned |
+| **M3a** | Hygiene & guardrails (`backend.hcl.example` key fix, remove stray `call_module_type`, guard script path/globs, `dev-destroy` protection rules, branch cleanup) | Partially complete (code hygiene merged; GitHub protection rules unverified) |
 | **M3b** | Single-region `regional-hub` AWS resources (KMS CMK/alias, versioned S3 artifact bucket, SQS escalation queue + DLQ, CloudWatch log group), `validation {}` blocks, split plan/apply OIDC roles, `trivy` / `gitleaks` / `tofu test` in CI | In progress (resources, validation blocks, plan/apply roles, and apply/outputs/destroy verification complete; CI gates pending) |
 | **M4** | Edge-node log simulator (`services/edge-log-sim/`, Python-first → Go migration later) emitting JSON heartbeats to CloudWatch Logs and escalations to SQS | Planned |
 | **M5** | `node-01` running **k3s** (outbound-only egress, no inbound SSH) reconciled by **FluxCD** using pointer-only GitOps manifests | Planned |
@@ -33,7 +33,7 @@
 | `<tfstate-bucket-name>` | Versioned, KMS-encrypted S3 bucket for OpenTofu state (`<project-name>-tfstate-dev-<region>-<account-id>`) |
 | `<kms-key-uuid>` | UUID of a customer-managed AWS KMS key |
 | `<tfstate-kms-key-arn>` | `arn:aws:kms:<region>:<account-id>:key/<kms-key-uuid>` for state encryption |
-| `<hub-kms-key-arn>` | Optional KMS key ARN for future `regional-hub` resource encryption |
+| `<hub-kms-key-arn>` | Bootstrap-managed KMS key ARN for regional-hub S3, SQS, and CloudWatch encryption |
 | `<edge-node-role-arn>` | `arn:aws:iam::<account-id>:role/<edge-node-role-name>` for edge node identity |
 | `<github-owner>` / `<github-repo>` | GitHub organization/user and repository name |
 | `<owner-id>` / `<repo-id>` | Immutable numeric GitHub owner and repository IDs used in OIDC `sub` claims |
@@ -50,25 +50,25 @@
 │       └── tofu-destroy.yaml      # Manual workflow_dispatch destroy workflow for dev
 ├── .pre-commit-config.yaml        # fmt, validate, tflint, gitleaks, infra-no-hardcoded-aws-ids
 ├── .tflint.hcl                    # Local module + AWS ruleset config (unused declarations enabled)
-├── docs/
-│   └── adr/
-│       └── 0001-k3s-gitops-model-delivery.md  # Target single-region k3s, FluxCD, simulator & delivery ADR
 ├── flake.nix                      # Reproducible Nix dev shell + `toolversions` helper
 ├── scripts/
 │   └── check-infra-secrets.sh     # Blocks hardcoded ARN account IDs, KMS ARNs, and AKIA/ASIA keys
 └── infra/
     ├── bootstrap/
-    │   ├── bootstrap.sh           # Creates state/hub KMS keys, S3 state bucket, OIDC roles; syncs GH envs via gh
-    │   ├── teardown.sh            # Deletes OIDC roles, S3 bucket, GH env vars (preserves KMS CMKs)
+    │   ├── bootstrap.sh           # Ensures state/hub KMS keys, S3 state bucket, plan/apply/destroy roles; syncs GH envs
+    │   ├── teardown.sh            # Deletes OIDC roles, S3 bucket, GH env vars/secrets (preserves KMS CMKs)
     │   ├── lib/
     │   │   ├── iam-oidc.sh        # Ensures OIDC provider, plan/apply roles, and destroy role
     │   │   ├── kms-s3.sh          # Ensures state/hub KMS keys and hardened S3 state bucket
     │   │   └── render.sh          # jq-based IAM policy template renderers
     │   └── policies/
+    │       ├── bootstrap-hub-apply-policy.json
+    │       ├── bootstrap-plan-policy.json
     │       ├── bootstrap-state-policy.json
     │       ├── bootstrap-trust-policy.json
     │       ├── destroy-permissions-policy.json
-    │       └── destroy-trust-policy.json
+    │       ├── destroy-trust-policy.json
+    │       └── hub-kms-key-policy.json
     ├── envs/
     │   └── dev/
     │       ├── .terraform.lock.hcl
@@ -79,7 +79,7 @@
     │       └── variables.tf
     └── modules/
         ├── edge-node/             # M3 contract-only stub (locals & outputs; no AWS resources yet)
-        └── regional-hub/          # M3b regional-hub resources (KMS, S3, SQS, CloudWatch) + contract outputs
+        └── regional-hub/          # S3, SQS, CloudWatch resources + contract outputs (uses bootstrap-managed KMS key)
 ```
 
 ---
@@ -110,8 +110,8 @@ pre-commit install
   - `gitleaks` runs via pre-commit to block committed secrets.
   - [`scripts/check-infra-secrets.sh`](scripts/check-infra-secrets.sh) blocks hardcoded 12-digit AWS account IDs inside ARNs, hardcoded KMS ARNs, and `AKIA`/`ASIA` access keys under `infra/`.
 - **Bootstrap & Teardown:**
-  - [`infra/bootstrap/bootstrap.sh`](infra/bootstrap/bootstrap.sh) provisions the state KMS CMK, hardened S3 bucket, GitHub OIDC provider, `dev` IAM role, and `dev-destroy` IAM role, then syncs variables to the `dev` and `dev-destroy` GitHub Environments via `gh`.
-  - [`infra/bootstrap/teardown.sh`](infra/bootstrap/teardown.sh) deletes both IAM roles, empties and deletes the S3 state bucket, and clears synced variables from both GitHub Environments (preserving the environments and leaving the KMS CMK enabled to avoid 7-day `PendingDeletion` lockouts).
+  - [`infra/bootstrap/bootstrap.sh`](infra/bootstrap/bootstrap.sh) ensures the state and regional-hub KMS keys, hardened S3 state bucket, GitHub OIDC provider, plan/apply roles, and destroy role, then syncs variables and the `HUB_KMS_KEY_ARN` secret to the `dev` and `dev-destroy` GitHub Environments via `gh`. It also removes the legacy single dev role and variable.
+  - [`infra/bootstrap/teardown.sh`](infra/bootstrap/teardown.sh) deletes the plan/apply/destroy (and legacy dev) IAM roles, empties and deletes the S3 state bucket, and clears synced variables/secrets from both GitHub Environments (preserving the environments and leaving both KMS CMKs enabled to avoid 7-day `PendingDeletion` lockouts).
 
 ### Running Bootstrap Locally
 
@@ -143,7 +143,15 @@ Optional overrides accepted by `bootstrap.sh` / `teardown.sh`: `AWS_REGION`, `PR
 | `dev-destroy` | `TFSTATE_KMS_KEY_ARN` | `<tfstate-kms-key-arn>` |
 | `dev-destroy` | `OIDC_SUB_PREFIX` | `repo:<github-owner>@<owner-id>/<github-repo>@<repo-id>` |
 
-*(Secrets used by `tofu-dev.yaml`: `HUB_KMS_KEY_ARN` (synced by bootstrap) and `EDGE_NODE_ROLE_ARN` (set manually until the edge-node role exists). They map to `TF_VAR_hub_kms_key_arn` and `TF_VAR_edge_node_role_arn` only when non-empty, so unset secrets fall back to variable defaults. The regional-hub KMS key is bootstrap-managed and preserved by teardown.)*
+### Synced GitHub Environment Secrets
+
+| Environment | Secret | Value Shape |
+| :--- | :--- | :--- |
+| `dev` | `HUB_KMS_KEY_ARN` | `<hub-kms-key-arn>` |
+| `dev-destroy` | `HUB_KMS_KEY_ARN` | `<hub-kms-key-arn>` |
+| `dev` | `EDGE_NODE_ROLE_ARN` | `<edge-node-role-arn>` (set manually until the edge-node role exists) |
+
+*(`tofu-dev.yaml` and `tofu-destroy.yaml` export `TF_VAR_hub_kms_key_arn` and `TF_VAR_edge_node_role_arn` only when the corresponding secret is non-empty, so unset secrets fall back to variable defaults. The regional-hub KMS key is bootstrap-managed and preserved by teardown.)*
 
 ---
 
@@ -166,12 +174,12 @@ tofu -chdir=infra/envs/dev init -reconfigure \
   -backend-config="kms_key_id=$TFSTATE_KMS_KEY_ARN"
 ```
 
-- **Naming & Tagging Wiring:** `var.project_name` and `var.environment` feed `local.name_prefix` (`<name-prefix>`) and `local.common_tags` in `infra/envs/dev/main.tf`, consumed by `providers.tf` (`default_tags`), module inputs, and `outputs.tf` (`aws_region`, `environment`, `name_prefix`, `regional_hub_contract`, `edge_node_contract`).
+- **Naming & Tagging Wiring:** `var.project_name` and `var.environment` feed `local.name_prefix` (`<name-prefix>`) and `local.common_tags` in `infra/envs/dev/main.tf`, consumed by `providers.tf` (`default_tags`), module inputs, and `outputs.tf` (`aws_region`, `environment`, `name_prefix`, `regional_hub_contract`, `regional_hub_kms_key_arn`, `regional_hub_artifact_bucket_name`, `regional_hub_escalation_queue_url`, `regional_hub_escalation_dlq_url`, `regional_hub_log_group_name`, `edge_node_contract`).
 - **Verified Baseline:** `tofu-dev` completed `plan` and `apply` (`0 added, 0 changed, 0 destroyed`), writing `s3://<tfstate-bucket-name>/edge-triage-fleet/dev/terraform.tfstate` with no leftover lock artifacts.
 
 ---
 
-## M3: Contract-First Modules & Manual Destroy Workflow
+## M3: Single-Region Modules, OIDC Roles & Manual Destroy Workflow
 
 ### Module Contracts & M3b Resources
 
@@ -197,11 +205,13 @@ To avoid granting destructive permissions to the plan/apply roles, `infra/bootst
   - `StateBucketList` — `s3:ListBucket` on `arn:aws:s3:::<tfstate-bucket-name>`
   - `StateObjectAndLockfileRW` — `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` on `arn:aws:s3:::<tfstate-bucket-name>/*`
   - `StateAndHubKms` — `kms:Decrypt`, `kms:Encrypt`, `kms:GenerateDataKey`, `kms:DescribeKey` on `<tfstate-kms-key-arn>` (plus optional `<hub-kms-key-arn>`, omitted when unset and deduplicated)
+  - `DestroyArtifactBucket` — `s3:ListBucket`, `s3:Get*`, `s3:PutBucket*`, `s3:PutEncryptionConfiguration`, `s3:DeleteBucket` on `arn:aws:s3:::<name-prefix>-artifacts-*`
+  - `DestroyArtifactObjects` — `s3:DeleteObject`, `s3:DeleteObjectVersion` on `arn:aws:s3:::<name-prefix>-artifacts-*/*`
   - `DescribeRegionalHubLogGroups` — `logs:DescribeLogGroups` on `*` restricted with `aws:RequestedRegion: <region>` (CloudWatch Logs requires `*` for `DescribeLogGroups`)
   - `DestroyRegionalHubLogs` — `logs:DeleteLogGroup`, `logs:ListTagsForResource`, `logs:UntagResource` on `arn:aws:logs:<region>:<account-id>:log-group:/aws/edge-triage-fleet/<name-prefix>/<region>/hub*` (no trailing `:*`, required by the tagging actions)
-  - `DestroyRegionalHubQueue` — `sqs:GetQueueAttributes`, `sqs:GetQueueUrl`, `sqs:DeleteQueue`, `sqs:ListQueueTags`, `sqs:UntagQueue` on `arn:aws:sqs:<region>:<account-id>:<name-prefix>-<region>-escalations`
+  - `DestroyRegionalHubQueue` — `sqs:GetQueueAttributes`, `sqs:GetQueueUrl`, `sqs:SetQueueAttributes`, `sqs:DeleteQueue`, `sqs:ListQueueTags`, `sqs:UntagQueue` on `arn:aws:sqs:<region>:<account-id>:<name-prefix>-<region>-escalations*` (covers both the escalation queue and DLQ)
 
-*(The dev policy templates were renamed to `bootstrap-trust-policy.json` and `bootstrap-state-policy.json` to distinguish them from the `destroy-*.json` templates.)*
+*(`bootstrap-trust-policy.json` and `bootstrap-state-policy.json` remain the dev trust/state templates; `bootstrap-plan-policy.json` and `bootstrap-hub-apply-policy.json` provide the split plan/apply permissions, and `hub-kms-key-policy.json` is applied to the bootstrap-managed hub KMS key.)*
 
 ### Manual Destroy Workflow (`.github/workflows/tofu-destroy.yaml`)
 
@@ -211,12 +221,14 @@ To avoid granting destructive permissions to the plan/apply roles, `infra/bootst
 - Both inputs are bound via step `env:` variables (`CONFIRM_INPUT`, `TARGET_ADDRESS`) instead of inline shell interpolation.
 - Aligned with `tofu-dev.yaml`: `actions/checkout@v7`, `aws-actions/configure-aws-credentials@v6.3.3`, `opentofu/setup-opentofu@v1` (`1.13.x`), `role-session-name`, `mask-aws-account-id: true`, `cancel-in-progress: false`, and S3 + KMS `-backend-config` flags on `tofu init`.
 - Runs in GitHub Environment `dev-destroy`, assuming `vars.AWS_TOFU_DESTROY_ROLE_ARN`.
+- Exports optional `TF_VAR_hub_kms_key_arn` and `TF_VAR_edge_node_role_arn` values when the corresponding secrets are non-empty, falling back to variable defaults otherwise.
+- Verified in `dev`: the apply created the regional-hub resources and emitted the S3/SQS/CloudWatch/KMS outputs; the destroy workflow removed the resources while preserving the bootstrap-managed hub KMS key and the state bucket.
 
 ---
 
 ## Target Single-Region Architecture (M4–M6)
 
-See [`docs/adr/0001-k3s-gitops-model-delivery.md`](docs/adr/0001-k3s-gitops-model-delivery.md) for full rationale and trade-offs.
+The full design rationale and trade-offs are tracked in the M4–M6 issues; the ADR is planned for `docs/adr/0001-k3s-gitops-model-delivery.md`.
 
 ```text
  SageMaker Training Job (CI producer stub first in dev)
@@ -244,16 +256,21 @@ See [`docs/adr/0001-k3s-gitops-model-delivery.md`](docs/adr/0001-k3s-gitops-mode
 
 ---
 
-## Planned Follow-Ups
+## Follow-Up Status
 
 ### M3a (Hygiene & guardrails)
 
-- Align `infra/envs/dev/backend.hcl.example` state key (`edge-triage-fleet/dev/terraform.tfstate`).
-- Remove stray `call_module_type` in `tofu-dev.yaml`.
-- Add `scripts/check-infra-secrets.sh` to `paths`.
-- Ignore `*.tfplan` in the secret guard.
-- Add `dev-destroy` protection rules (required reviewers + `main`-only branch).
-- Delete merged `feat/dev-destroy-workflow`.
+Implemented:
+
+- Aligned `infra/envs/dev/backend.hcl.example` state key (`edge-triage-fleet/dev/terraform.tfstate`).
+- Removed stray `call_module_type` in `tofu-dev.yaml`.
+- Added `scripts/check-infra-secrets.sh` to workflow `paths`.
+- Ignored `*.tfplan` in the secret guard.
+- Deleted the merged `feat/dev-destroy-workflow` branch.
+
+Remaining:
+
+- Confirm/configure `dev-destroy` protection rules (required reviewers + `main`-only branch).
 
 ### M3b (Single-region `regional-hub` & CI gates)
 
