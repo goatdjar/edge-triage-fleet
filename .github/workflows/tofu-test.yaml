@@ -1,0 +1,52 @@
+name: tofu-test
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "infra/envs/dev/**"
+      - "infra/modules/**"
+      - ".github/workflows/tofu-test.yaml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/envs/dev/**"
+      - "infra/modules/**"
+      - ".github/workflows/tofu-test.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tofu-test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+env:
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  tofu-test:
+    name: OpenTofu tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup OpenTofu
+        uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.13.x
+
+      - name: Test regional-hub module
+        run: |
+          tofu -chdir=infra/modules/regional-hub init -backend=false -input=false
+          tofu -chdir=infra/modules/regional-hub test
+
+      - name: Test edge-node module
+        run: |
+          tofu -chdir=infra/modules/edge-node init -backend=false -input=false
+          tofu -chdir=infra/modules/edge-node test
