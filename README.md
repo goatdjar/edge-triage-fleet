@@ -15,10 +15,10 @@
 | **M3** | Contract-first `regional-hub` and `edge-node` module stubs, dedicated `dev-destroy` OIDC role, manual `tofu-destroy` workflow | Verified |
 | **M3a** | Hygiene & guardrails (`backend.hcl.example` key fix, remove stray `call_module_type`, guard script path/globs, `dev-destroy` protection rules, branch cleanup) | Complete (code hygiene merged; `dev-destroy` main-only deployment branch configured; required reviewers deferred for solo maintainer) |
 | **M3b** | Single-region `regional-hub` AWS resources (KMS CMK/alias, versioned S3 artifact bucket, SQS escalation queue + DLQ, CloudWatch log group), `validation {}` blocks, split plan/apply OIDC roles, `trivy` / `gitleaks` / `tofu test` in CI | Complete (resources, validation blocks, plan/apply roles, apply/outputs/destroy verification, and CI gates for gitleaks, trivy, and tofu test) |
-| **M4** | Edge-node log simulator (`services/edge-log-sim/`, Python-first → Go migration later) emitting JSON heartbeats to CloudWatch Logs and escalations to SQS | Planned |
-| **M5** | `node-01` running **k3s** (outbound-only egress, no inbound SSH) reconciled by **FluxCD** using pointer-only GitOps manifests | Planned |
-| **M6** | Signed model bundle rollout (CI producer stub first → SageMaker training job later), digest/signature verification before swap, basic alarms & drift detection | Planned |
-| **M7** | Multi-region expansion via `for_each`, per-region state/artifacts/destroy roles, staged regional rollouts | Deferred / Planned |
+| **M4** | Local triage: `services/edge-log-sim/` simulator, critical rules + ONNX Isolation Forest, SQLite outbox, SQS/CloudWatch forwarders, Lambda → DynamoDB TTL dedupe → SNS email, heartbeat alarm; no EC2 | In progress (ADR 0002 accepted; issues #34–#41 open) |
+| **M5** | Real node: single `t4g.medium` running k3s + FluxCD, ECR Public images pinned by digest, instance profile + SSM access, hub/edge state split; no inbound management ports | Planned |
+| **M6** | Signed model delivery: single KMS ECDSA P-256 trust root, content-only manifest, digest/signature + sequence-floor verification, alarms and drift checks (CI stub before SageMaker) | Planned |
+| **M7** | Multi-region expansion: per-region hub stacks with separate state/artifacts/queues and staged regional rollouts; active-active and automatic failover deferred | Deferred / Planned |
 
 ---
 
@@ -53,7 +53,8 @@
 │       └── tofu-test.yaml         # Offline OpenTofu module tests
 ├── docs/
 │   └── adr/
-│       └── 0001-k3s-gitops-model-delivery.md
+│       ├── 0001-k3s-gitops-model-delivery.md
+│       └── 0002-edge-first-triage.md
 ├── .pre-commit-config.yaml        # fmt, validate, tflint, gitleaks, infra-no-hardcoded-aws-ids
 ├── .tflint.hcl                    # Local module + AWS ruleset config (unused declarations enabled)
 ├── flake.nix                      # Reproducible Nix dev shell + `toolversions` helper
@@ -144,7 +145,7 @@ Optional overrides accepted by `bootstrap.sh` / `teardown.sh`: `AWS_REGION`, `PR
 | `dev` | `TFSTATE_BUCKET_NAME` | `<tfstate-bucket-name>` |
 | `dev` | `TFSTATE_KMS_KEY_ARN` | `<tfstate-kms-key-arn>` |
 | `dev` | `OIDC_SUB_PREFIX` | `repo:<github-owner>@<owner-id>/<github-repo>@<repo-id>` |
-| `dev-destroy` | `AWS_TOFU_DESTROY_ROLE_ARN` | `arn:aws:iam::<account-id>:role/<project-name>-gha-tofu-destroy` |
+| `dev-destroy` | `AWS_TOFU_DESTROY_ROLE_ARN` | `arn:aws:iam::<project-name>-gha-tofu-destroy` |
 | `dev-destroy` | `TFSTATE_BUCKET_NAME` | `<tfstate-bucket-name>` |
 | `dev-destroy` | `TFSTATE_KMS_KEY_ARN` | `<tfstate-kms-key-arn>` |
 | `dev-destroy` | `OIDC_SUB_PREFIX` | `repo:<github-owner>@<owner-id>/<github-repo>@<repo-id>` |
@@ -234,31 +235,58 @@ To avoid granting destructive permissions to the plan/apply roles, `infra/bootst
 
 ## Target Single-Region Architecture (M4–M6)
 
-The design rationale and trade-offs are documented in [ADR 0001](docs/adr/0001-k3s-gitops-model-delivery.md).
+The design rationale and trade-offs are documented in [ADR 0001](docs/adr/0001-k3s-gitops-model-delivery.md) and [ADR 0002](docs/adr/0002-edge-first-triage.md).
 
-```text
- SageMaker Training Job (CI producer stub first in dev)
-        │
-        ▼  writes versioned model + manifest + checksum/signature
- regional-hub S3 Artifacts (artifact_prefix, KMS-encrypted, versioned)
-        │  pointer + digest only (NO model weights in Git)
-        ▼
- GitOps Config (version, S3/OCI URI, SHA-256, signature ref)
-        │
-        ▼  pull-based reconcile (outbound-only)
- edge-node k3s (single region, node-01 first)
-     ├── FluxCD reconciles desired model version
-     ├── init/syncer pulls bundle from S3, verifies digest & signature
-     └── edge log simulator / triage workload (Python first -> Go later)
-            ├── structured JSON heartbeats + inference logs (heartbeat_interval_seconds)
-            │     └──► CloudWatch Logs (log_group_hint, stream per node_id)
-            └── triage escalations / rollout failures
-                  └──► SQS (queue_name_hint) + DLQ
+```mermaid
+flowchart TB
+  subgraph GH[GitHub]
+    CI[Actions with OIDC]
+    GIT[GitOps pointers]
+  end
+
+  subgraph AWS[AWS us-east-1 single region]
+    ECR[ECR Public images]
+    SIGN[KMS signing key]
+    S3[(S3 model artifacts)]
+    SQS[SQS escalations] --> DLQ[DLQ]
+    SQS --> FN[Lambda consumer]
+    FN --> DDB[(DynamoDB TTL dedupe)]
+    FN --> SNS[SNS email]
+    CW[CloudWatch logs and alarms] --> SNS
+  end
+
+  subgraph EDGE[Edge node node-01 k3s]
+    DEV[Simulated solar devices]
+    TRI["Triage: rules then ONNX Isolation Forest"]
+    BOX[(SQLite outbox)]
+    FLUX[FluxCD]
+    SYNC[Model syncer and verifier]
+    DEV -->|readings over HTTP| TRI
+    TRI -->|escalations| BOX
+    SYNC -->|verified model| TRI
+    SYNC -->|verification failure| BOX
+  end
+
+  CI -->|sign manifest| SIGN
+  CI -->|upload bundle| S3
+  CI -->|pointer PR| GIT
+  CI -->|push image by digest| ECR
+  FLUX -->|pull| GIT
+  FLUX -->|desired version| SYNC
+  ECR -->|k3s pulls image by digest| EDGE
+  SYNC -->|pull| S3
+  BOX -->|critical and anomaly only| SQS
+  BOX -->|5-minute summary| CW
 ```
 
+- **Edge-first triage:** Raw readings stay in a size-capped local buffer; only escalations and the 5-minute health summary leave the node. Critical rules run before the ONNX Isolation Forest. M4 runs the simulator and triage service in local containers; M5 moves them to `node-01`.
+- **Hub alerting:** SQS feeds a Lambda consumer that deduplicates on `event_id` in DynamoDB with TTL, then sends email through SNS. A CloudWatch alarm treats missing health summaries as breaching.
 - **No model weights in Git:** Git stores only immutable pointers (version, URI, SHA-256 digest, signature reference); binaries stay in KMS-encrypted S3 artifacts.
-- **FluxCD over ArgoCD:** Chosen for its lighter memory/CPU footprint on single-node edge k3s clusters and pull-based reconciliation across outbound-only NAT/egress boundaries.
-- **Python-first → Go-later simulator:** Start in Python to validate telemetry and rollout loops quickly, then migrate to Go for a minimal static binary. Keep `flake.nix`'s CVE-2024-23342 exclusion intact (do not re-enable `python3`/`boto3` overrides in the Nix shell; use an isolated venv/container for AWS SDK tests before the Go rewrite).
+- **ECR Public for the demo:** CI pushes arm64 images through an OIDC role; the node pulls them by digest without registry credentials. Private ECR is a later hardening option.
+- **Single trust root:** One KMS ECDSA P-256 key signs a content-only manifest (`version`, `sequence`, `object_key`, `sha256`); the node verifies the digest, signature, and minimum sequence before activation.
+- **FluxCD over ArgoCD:** Chosen for its lighter memory/CPU footprint on single-node edge k3s clusters and pull-based reconciliation across outbound-only egress boundaries.
+- **Python-first → Go-later edge services:** Start in Python to validate telemetry and rollout loops quickly, then migrate to Go for a minimal static binary. Keep `flake.nix`'s CVE-2024-23342 exclusion intact (do not re-enable `python3`/`boto3` overrides in the Nix shell; use an isolated venv/container for AWS SDK tests before the Go rewrite).
+- **State separation:** The hub stack stays long-lived; the edge stack is disposable in M5. `tofu-dev` applies the hub only, while `edge-session` creates and destroys the edge stack. M7 repeats the hub per region with separate state.
 
 ---
 
@@ -293,10 +321,9 @@ Implemented:
 - Wired `trivy` config scanning into CI (#26).
 - Added offline `tofu test` coverage for `regional-hub` validation/contracts and `edge-node` contract, wired into CI (#28).
 
-### M4–M7 (Edge simulator, k3s + FluxCD, signed rollouts, multi-region)
+### M4–M7 (Edge-first triage, k3s + FluxCD, signed rollouts, multi-region)
 
-- Implement `services/edge-log-sim/` (Python first → Go later).
-- Run `node-01` on k3s with FluxCD using a least-privilege edge identity and read-only Git/S3 access (see #34).
-- Wire CI stub → SageMaker signed bundles.
-- Add alarms/drift checks.
-- Defer `for_each` multi-region expansion to **M7**.
+- M4: implement message schemas and simulator, local triage, SQLite outbox, SQS/CloudWatch forwarders, Lambda → SNS alerting with DynamoDB dedupe, heartbeat alarm, and Python CI/ECR Public images (issues #34–#41).
+- M5: run `node-01` on k3s with FluxCD, ECR Public images by digest, instance-profile SSM access, and no inbound management ports.
+- M6: wire KMS-signed model delivery with digest/signature and sequence-floor verification; add alarms and drift checks.
+- M7: repeat the hub per region with separate state; defer active-active and automatic failover.
