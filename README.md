@@ -14,7 +14,7 @@
 | **M2** | S3 + KMS + native `use_lockfile` remote state backend, `infra/envs/dev/` scaffolding, baseline `apply` | Verified |
 | **M3** | Contract-first `regional-hub` and `edge-node` module stubs, dedicated `dev-destroy` OIDC role, manual `tofu-destroy` workflow | Verified |
 | **M3a** | Hygiene & guardrails (`backend.hcl.example` key fix, remove stray `call_module_type`, guard script path/globs, `dev-destroy` protection rules, branch cleanup) | Complete (code hygiene merged; `dev-destroy` main-only deployment branch configured; required reviewers deferred for solo maintainer) |
-| **M3b** | Single-region `regional-hub` AWS resources (KMS CMK/alias, versioned S3 artifact bucket, SQS escalation queue + DLQ, CloudWatch log group), `validation {}` blocks, split plan/apply OIDC roles, `trivy` / `gitleaks` / `tofu test` in CI | In progress (resources, validation blocks, plan/apply roles, and apply/outputs/destroy verification complete; CI gates pending) |
+| **M3b** | Single-region `regional-hub` AWS resources (KMS CMK/alias, versioned S3 artifact bucket, SQS escalation queue + DLQ, CloudWatch log group), `validation {}` blocks, split plan/apply OIDC roles, `trivy` / `gitleaks` / `tofu test` in CI | In progress (resources, validation blocks, plan/apply roles, apply/outputs/destroy verification, and gitleaks CI gate complete; trivy and tofu test pending) |
 | **M4** | Edge-node log simulator (`services/edge-log-sim/`, Python-first → Go migration later) emitting JSON heartbeats to CloudWatch Logs and escalations to SQS | Planned |
 | **M5** | `node-01` running **k3s** (outbound-only egress, no inbound SSH) reconciled by **FluxCD** using pointer-only GitOps manifests | Planned |
 | **M6** | Signed model bundle rollout (CI producer stub first → SageMaker training job later), digest/signature verification before swap, basic alarms & drift detection | Planned |
@@ -47,7 +47,7 @@
 ├── .github/
 │   └── workflows/
 │       ├── tofu-dev.yaml          # OIDC plan (PR) and apply (push to main) for dev
-│       └── tofu-destroy.yaml      # Manual workflow_dispatch destroy workflow for dev
+│       ├── tofu-destroy.yaml      # Manual workflow_dispatch destroy workflow for dev
 │       └── gitleaks.yaml          # Secret scan on PRs and pushes to main
 ├── .pre-commit-config.yaml        # fmt, validate, tflint, gitleaks, infra-no-hardcoded-aws-ids
 ├── .tflint.hcl                    # Local module + AWS ruleset config (unused declarations enabled)
@@ -108,7 +108,7 @@ pre-commit install
 - **Log Sanitization:** Workflows enable `mask-aws-account-id: true`, use descriptive `role-session-name` values, and avoid exposing `AWS_*` session values, `AROA...` session identifiers, or raw credentials.
 - **Static Analysis & Secret Guardrails:**
   - `tflint` runs with `terraform_unused_declarations` enabled — declarations in `infra/envs/dev/` must be wired into active locals, modules, provider blocks, or outputs.
-  - `gitleaks` runs via pre-commit to block committed secrets.
+  - `gitleaks` runs via pre-commit and the [gitleaks CI workflow](.github/workflows/gitleaks.yaml) to block committed secrets.
   - [`scripts/check-infra-secrets.sh`](scripts/check-infra-secrets.sh) blocks hardcoded 12-digit AWS account IDs inside ARNs, hardcoded KMS ARNs, and `AKIA`/`ASIA` access keys under `infra/`.
 - **Bootstrap & Teardown:**
   - [`infra/bootstrap/bootstrap.sh`](infra/bootstrap/bootstrap.sh) ensures the state and regional-hub KMS keys, hardened S3 state bucket, GitHub OIDC provider, plan/apply roles, and destroy role, then syncs variables and the `HUB_KMS_KEY_ARN` secret to the `dev` and `dev-destroy` GitHub Environments via `gh`. It also removes the legacy single dev role and variable.
@@ -284,6 +284,7 @@ Implemented:
 - Split read-only plan vs. apply OIDC roles with scoped hub permissions, legacy dev-role cleanup, and destroy-role updates.
 - Added optional `TF_VAR_*` handling to `tofu-destroy.yaml`.
 - Verified single-region dev apply, outputs, and destroy loop (#18); bootstrap-managed KMS key and state bucket survive destroy.
+- Wired `gitleaks` secret scanning into CI (#27).
 
 Remaining:
 
