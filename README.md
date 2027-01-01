@@ -14,7 +14,7 @@
 | **M2** | S3 + KMS + native `use_lockfile` remote state backend, `infra/envs/dev/` scaffolding, baseline `apply` | Verified |
 | **M3** | Contract-first `regional-hub` and `edge-node` module stubs, dedicated `dev-destroy` OIDC role, manual `tofu-destroy` workflow | Verified |
 | **M3a** | Hygiene & guardrails (`backend.hcl.example` key fix, remove stray `call_module_type`, guard script path/globs, `dev-destroy` protection rules, branch cleanup) | Complete (code hygiene merged; `dev-destroy` main-only deployment branch configured; required reviewers deferred for solo maintainer) |
-| **M3b** | Single-region `regional-hub` AWS resources (KMS CMK/alias, versioned S3 artifact bucket, SQS escalation queue + DLQ, CloudWatch log group), `validation {}` blocks, split plan/apply OIDC roles, `trivy` / `gitleaks` / `tofu test` in CI | In progress (resources, validation blocks, plan/apply roles, apply/outputs/destroy verification, and gitleaks CI gate complete; trivy and tofu test pending) |
+| **M3b** | Single-region `regional-hub` AWS resources (KMS CMK/alias, versioned S3 artifact bucket, SQS escalation queue + DLQ, CloudWatch log group), `validation {}` blocks, split plan/apply OIDC roles, `trivy` / `gitleaks` / `tofu test` in CI | In progress (resources, validation blocks, plan/apply roles, apply/outputs/destroy verification, gitleaks and trivy CI gates complete; tofu test pending) |
 | **M4** | Edge-node log simulator (`services/edge-log-sim/`, Python-first → Go migration later) emitting JSON heartbeats to CloudWatch Logs and escalations to SQS | Planned |
 | **M5** | `node-01` running **k3s** (outbound-only egress, no inbound SSH) reconciled by **FluxCD** using pointer-only GitOps manifests | Planned |
 | **M6** | Signed model bundle rollout (CI producer stub first → SageMaker training job later), digest/signature verification before swap, basic alarms & drift detection | Planned |
@@ -48,7 +48,8 @@
 │   └── workflows/
 │       ├── tofu-dev.yaml          # OIDC plan (PR) and apply (push to main) for dev
 │       ├── tofu-destroy.yaml      # Manual workflow_dispatch destroy workflow for dev
-│       └── gitleaks.yaml          # Secret scan on PRs and pushes to main
+│       ├── gitleaks.yaml          # Secret scan on PRs and pushes to main
+│       └── trivy.yaml             # Trivy config scan on infra changes
 ├── .pre-commit-config.yaml        # fmt, validate, tflint, gitleaks, infra-no-hardcoded-aws-ids
 ├── .tflint.hcl                    # Local module + AWS ruleset config (unused declarations enabled)
 ├── flake.nix                      # Reproducible Nix dev shell + `toolversions` helper
@@ -285,10 +286,11 @@ Implemented:
 - Added optional `TF_VAR_*` handling to `tofu-destroy.yaml`.
 - Verified single-region dev apply, outputs, and destroy loop (#18); bootstrap-managed KMS key and state bucket survive destroy.
 - Wired `gitleaks` secret scanning into CI (#27).
+- Wired `trivy` config scanning into CI (#26).
 
 Remaining:
 
-- Wire `trivy` and `tofu test` into CI.
+- Wire `tofu test` into CI.
 
 ### M4–M7 (Edge simulator, k3s + FluxCD, signed rollouts, multi-region)
 
