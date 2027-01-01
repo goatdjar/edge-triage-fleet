@@ -293,7 +293,7 @@ Implemented:
 ### M4–M7 (Edge simulator, k3s + FluxCD, signed rollouts, multi-region)
 
 - Implement `services/edge-log-sim/` (Python first → Go later).
-- Run `node-01` on k3s with FluxCD using a least-privilege edge identity and read-only Git/S3 access (see #<issue>).
+- Run `node-01` on k3s with FluxCD using a least-privilege edge identity and read-only Git/S3 access (see #34).
 - Wire CI stub → SageMaker signed bundles.
 - Add alarms/drift checks.
 - Defer `for_each` multi-region expansion to **M7**.
