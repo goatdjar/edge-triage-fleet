@@ -51,6 +51,9 @@
 │       ├── gitleaks.yaml          # Secret scan on PRs and pushes to main
 │       ├── trivy.yaml             # Trivy config scan on infra changes
 │       └── tofu-test.yaml         # Offline OpenTofu module tests
+├── docs/
+│   └── adr/
+│       └── 0001-k3s-gitops-model-delivery.md
 ├── .pre-commit-config.yaml        # fmt, validate, tflint, gitleaks, infra-no-hardcoded-aws-ids
 ├── .tflint.hcl                    # Local module + AWS ruleset config (unused declarations enabled)
 ├── flake.nix                      # Reproducible Nix dev shell + `toolversions` helper
