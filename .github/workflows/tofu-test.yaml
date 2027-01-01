@@ -41,6 +41,9 @@ jobs:
         with:
           tofu_version: 1.13.x
 
+      - name: OpenTofu fmt check (infra)
+        run: tofu -chdir=infra fmt -check -recursive -diff
+
       - name: Test regional-hub module
         run: |
           tofu -chdir=infra/modules/regional-hub init -backend=false -input=false
