@@ -1,6 +1,6 @@
 # ADR 0001: k3s + FluxCD Pull-Based Model Delivery (Pointer-Only GitOps)
 
-* **Status:** Proposed (mark Accepted when merged)
+* **Status:** Accepted
 * **Date:** 2027-01-01
 * **Owners:** @goatdjar
 * **Related Milestones:** M3b (Single-Region Hub), M4 (Edge Log Sim), M5 (k3s + FluxCD), M6 (Signed Model Delivery), M7 (Multi-Region Expansion)
